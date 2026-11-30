@@ -658,11 +658,11 @@ private fun StoryChrome(
                 painter = painterResource(R.drawable.ic_logo),
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(width = 22.dp, height = 14.dp).offset(y = 2.dp),
+                modifier = Modifier.size(width = 15.dp, height = 10.dp),
             )
-            Spacer(Modifier.width(3.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
-                text = "Zenith",
+                text = "Music",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.W700,
                 color = Color.White.copy(alpha = 0.92f),
@@ -2334,11 +2334,11 @@ private fun CaptureBrand(label: String) {
             painter = painterResource(R.drawable.ic_logo),
             contentDescription = null,
             tint = Color.White.copy(alpha = 0.92f),
-            modifier = Modifier.size(width = 22.dp, height = 14.dp).offset(y = 2.dp),
+            modifier = Modifier.size(width = 15.dp, height = 10.dp),
         )
-        Spacer(Modifier.width(3.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
-            text = "Zenith",
+            text = "Music",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.W700,
             color = Color.White.copy(alpha = 0.92f),

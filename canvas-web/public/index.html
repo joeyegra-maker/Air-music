@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: https://ljckgisqhlypvszlckvf.supabase.co https://interactive-examples.mdn.mozilla.net; connect-src 'self' https://ljckgisqhlypvszlckvf.supabase.co https://*.googleapis.com; frame-src https://oauth.telegram.org; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.gstatic.com https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://ljckgisqhlypvszlckvf.supabase.co; media-src 'self' blob: https://ljckgisqhlypvszlckvf.supabase.co https://interactive-examples.mdn.mozilla.net; connect-src 'self' https://ljckgisqhlypvszlckvf.supabase.co https://*.googleapis.com; frame-src https://oauth.telegram.org; object-src 'none'; base-uri 'none'; form-action 'none'">
 <script>try { if (window.top !== window.self && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.top.location = window.location.href; } catch (e) {}</script>
 <title>Zenith Canvas</title>
 <style>
@@ -171,9 +171,52 @@
   #dlgCancel { background: rgba(120,120,128,0.24); }
   #dlgOk { color: #fff; background: var(--bad); }
   @media (prefers-reduced-motion: reduce) { #dlg, .dlgCard { transition: none; } }
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; margin: 0 0 18px; border-radius: 10px; background: var(--card); }
+  .seg button { padding: 8px 4px; border-radius: 8px; font-size: 13.5px; font-weight: 600; color: var(--muted); background: transparent; }
+  .seg button.on { color: var(--text); background: var(--card2); box-shadow: 0 1px 4px rgba(0,0,0,0.4); }
+  .drop.art { width: min(100%, 340px); aspect-ratio: 16 / 9; background: #08080b; }
+  .drop.art img { position: absolute; inset: 0; width: 100%; height: 100%; padding: 14px; object-fit: contain; }
+  .drop:has(img:not([hidden])) { border: 0; }
+  .artGrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding: 6px 12px 0; }
+  .artCell { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #08080b; border: 0.5px solid var(--line); }
+  .artCell img { display: block; width: 100%; height: 100%; padding: 12px 12px 26px; object-fit: contain; }
+  .artCap { position: absolute; z-index: 2; left: 8px; right: 34px; bottom: 6px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #artSec { padding-top: 6px; }
+  .drop.art.bgDark { background: #08080b; }
+  .drop.art.bgCheck { background: repeating-conic-gradient(#34343a 0% 25%, #232328 0% 50%) 50% / 18px 18px; }
+  .drop.art.bgLight { background: #f2f2f6; }
+  .optCard { margin: 0 0 12px; border-radius: 12px; background: var(--card); overflow: hidden; }
+  .optRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; font-size: 14px; border-top: 0.5px solid var(--line); }
+  .optRow:first-child { border-top: 0; }
+  .optRow input[type=range] { flex: 1; max-width: 55%; accent-color: var(--accent); }
+  .optRow input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
+  .chips { display: flex; gap: 6px; }
+  .chips button { padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--muted); background: var(--card2); }
+  .chips button.on { color: #fff; background: var(--accent); }
+  #keyNote:empty { display: none; }
+  #maint { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; text-align: center; background: var(--bg); }
+  #maint .box { display: grid; justify-items: center; gap: 12px; max-width: 360px; }
+  #maint svg { width: 56px; height: 56px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  #maint h1 { margin: 6px 0 0; font-size: 24px; font-weight: 700; letter-spacing: -0.3px; }
+  #maint p { margin: 0; color: var(--muted); }
+  #maint .note { font-size: 13px; }
+  #maintAdmin { margin-top: 18px; padding: 6px 12px; font-size: 12px; color: var(--muted); background: transparent; }
+  #maintLink { color: var(--accent); font-size: 14px; text-decoration: none; }
+  #maintBar { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; right: 0; z-index: 999; height: 12px; line-height: 12px; font-size: 9px; font-weight: 600; text-align: center; color: #fff; background: var(--accent); pointer-events: none; }
 </style>
 </head>
 <body>
+<div id="maint" hidden role="alert">
+  <div class="box">
+    <svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+    <h1>Under maintenance</h1>
+    <p id="maintMsg">Zenith Canvas is being updated. Please check back soon.</p>
+    <button id="maintAdmin" type="button">Admin sign in</button>
+    <a id="maintLink" hidden target="_blank" rel="noopener">Open Telegram</a>
+    <p id="maintHint" class="note" hidden></p>
+  </div>
+</div>
+<div id="maintBar" hidden>MAINTENANCE MODE ON - ONLY ADMINS CAN SEE THE SITE</div>
 <main>
   <nav class="tabs">
     <button id="tabBrowse" class="tb on"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>Explore</button>
@@ -186,7 +229,12 @@
       <button id="upClose" class="navBtn" aria-label="Close"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="upBody">
-      <h1 class="upTitle">New Canvas</h1>
+      <h1 id="upTitle" class="upTitle">New Canvas</h1>
+      <div id="seg" class="seg" role="tablist">
+        <button type="button" class="on" data-kind="canvas" role="tab">Canvas</button>
+        <button type="button" data-kind="signature" role="tab">Signature</button>
+        <button type="button" data-kind="album" role="tab">Album logo</button>
+      </div>
       <label id="drop" class="drop" for="file">
         <video id="preview" muted loop playsinline hidden></video>
         <div id="dropHint" class="dropHint">
@@ -197,9 +245,29 @@
         <span class="swap">Change video</span>
       </label>
       <input id="file" type="file" accept="video/mp4" hidden>
-      <div class="rules"><button id="rulesBtn" class="infoBtn" type="button">Video requirements</button></div>
+      <div id="artBox" hidden>
+        <label id="artDrop" class="drop art bgCheck" for="artFile">
+          <img id="artPreview" alt="" hidden>
+          <div id="artDropHint" class="dropHint">
+            <div class="plusBig">+</div>
+            <b>Choose Image</b>
+            <span id="artDropText"></span>
+          </div>
+          <span class="swap">Change image</span>
+        </label>
+        <input id="artFile" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden>
+      </div>
+      <div id="rulesRow" class="rules"><button id="rulesBtn" class="infoBtn" type="button">Video requirements</button></div>
+      <div id="artOpts" class="optCard" hidden>
+        <div class="optRow"><span>Preview</span><div id="bgChips" class="chips"><button type="button" data-bg="bgDark">Dark</button><button type="button" data-bg="bgCheck" class="on">Checker</button><button type="button" data-bg="bgLight">Light</button></div></div>
+        <label class="optRow keyRow" hidden><span>Remove background</span><input id="optBg" type="checkbox" checked></label>
+        <label class="optRow keyRow" hidden><span>Strength</span><input id="optTol" type="range" min="0" max="100" value="35"></label>
+        <label class="optRow keyRow" hidden><span>Inside letters too</span><input id="optHoles" type="checkbox"></label>
+      </div>
+      <p id="keyNote" class="hint"></p>
+      <p id="artRules" class="hint" hidden></p>
       <ul id="checks"></ul>
-      <div class="secTitle">Song info</div>
+      <div id="infoTitle" class="secTitle">Song info</div>
       <div class="info">
         <div class="infoRow"><span>Title</span><b id="iSong" class="empty">Not pasted yet</b></div>
         <div class="infoRow"><span>Artist</span><b id="iArtist" class="empty">Not pasted yet</b></div>
@@ -251,6 +319,10 @@
     </div>
     <p id="mineStatus" class="note"></p>
     <div id="mineList" class="grid"></div>
+    <div id="artSec" hidden>
+      <div class="secTitle">Signatures and album logos</div>
+      <div id="artList" class="artGrid"></div>
+    </div>
   </section>
 
   <section id="viewer" hidden>
@@ -367,6 +439,7 @@ function refreshRole() {
     const next = !!(d && d.admin);
     if (next !== isAdmin) {
       isAdmin = next;
+      $("artFile").accept = "image/png,image/jpeg,image/webp,image/svg+xml" + (next ? ",image/gif" : "");
       if (feedLoaded) renderFeed();
     }
   }).catch(() => {});
@@ -379,7 +452,7 @@ function renderAuth() {
   const nm = s ? (s.name || "member") : "";
   $("profName").textContent = nm;
   $("avatar").textContent = nm.slice(0, 1).toUpperCase() || "Z";
-  if (!$("mine").hidden) loadMine();
+  if (!$("mine").hidden) { loadMine(); loadArtworks(); }
   refreshRole();
 }
 
@@ -454,7 +527,8 @@ function endLogin() {
 async function pollLogin(code) {
   const run = ++loginRun;
   const until = Date.now() + 5 * 60 * 1000;
-  loginState("busy", "Waiting for confirmation in Telegram...");
+  let failed = 0;
+  loginState("busy", "Waiting for confirmation in Telegram... Code: " + code.slice(-4).toUpperCase());
   while (run === loginRun && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 2000));
     if (run !== loginRun) return;
@@ -467,10 +541,14 @@ async function pollLogin(code) {
         renderAuth();
         return;
       }
+      failed = 0;
     } catch (error) {
-      endLogin();
-      loginState("err", loginErrors[error.message] || "Login failed: " + error.message);
-      return;
+      failed += 1;
+      if (error.message === "login_expired" || error.message === "bad_code" || failed >= 5) {
+        endLogin();
+        loginState("err", loginErrors[error.message] || "Login failed: " + error.message);
+        return;
+      }
     }
   }
   if (run === loginRun) {
@@ -508,8 +586,8 @@ function liked() {
 }
 
 function norm(text) {
-  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 }
 
 let current = "browse";
@@ -534,7 +612,7 @@ function show(tab, fromPop) {
   if (tab !== "upload") $("preview").pause();
   if (tab !== "browse") for (const v of document.querySelectorAll(".slide video")) v.pause();
   if (tab === "browse") loadFeed();
-  if (tab === "mine") loadMine();
+  if (tab === "mine") { loadMine(); loadArtworks(); }
 }
 $("tabUpload").onclick = () => {
   if (!session()) { show("mine"); return; }
@@ -587,9 +665,522 @@ async function readClipboardInfo() {
 }
 
 let info = null;
+let kind = "canvas";
+
+const ART_RULES = {
+  signature: { minW: 150, maxW: 2400, minH: 40, maxH: 1600, minAspect: 0.8, maxAspect: 10 },
+  album: { minW: 100, maxW: 2400, minH: 30, maxH: 1600, minAspect: 0.3, maxAspect: 12 }
+};
+const ART_MAX_SIDE = 1600;
+const ART_MAX_BYTES = 1024 * 1024;
+const ART_GIF_MAX_BYTES = 3 * 1024 * 1024;
+const KIND_UI = {
+  canvas: { title: "New Canvas", info: "Song info" },
+  signature: {
+    title: "New Signature",
+    info: "Artist",
+    drop: "PNG, JPG, WebP or SVG",
+    hint: "Use the artist's signature. A white background is removed automatically; a transparent PNG works best. After admin approval it replaces the default one."
+  },
+  album: {
+    title: "New Album Logo",
+    info: "Album info",
+    drop: "PNG, JPG, WebP or SVG",
+    hint: "Use the album's title logo. A white background is removed automatically; a transparent PNG works best. After admin approval it replaces the default one."
+  }
+};
+const ART_ERRORS = {
+  unreadable: "Image could not be read",
+  scan: "This does not look like a signature on white paper. Use a clear scan or a transparent PNG.",
+  empty: "No ink was found in the image",
+  sparse: "Almost nothing is drawn in this image. Use a bigger, bolder one.",
+  badgif: "This GIF could not be read",
+  gifadmin: "GIF upload is admin only for now"
+};
+
+// "A, B & C" -> "A": a signature belongs to one artist.
+function primaryArtist(name) {
+  const first = String(name || "").split(/\s*(?:,|&|;|\bfeat\.?|\bft\.?)\s*/i)[0].trim();
+  return first || String(name || "").trim();
+}
+
+function infoReady() {
+  if (!info) return false;
+  if (kind === "canvas") return true;
+  if (!info.artist) return false;
+  return kind === "signature" || !!info.album;
+}
+
+let artUrl = "";
+
+function setArtPreview(blob) {
+  const img = $("artPreview");
+  if (artUrl) { URL.revokeObjectURL(artUrl); artUrl = ""; }
+  if (!blob) {
+    img.removeAttribute("src");
+    img.hidden = true;
+    $("artDropHint").hidden = false;
+    return;
+  }
+  artUrl = URL.createObjectURL(blob);
+  img.src = artUrl;
+  img.hidden = false;
+  $("artDropHint").hidden = true;
+}
+
+function resetUpload() {
+  $("file").value = "";
+  $("artFile").value = "";
+  $("checks").innerHTML = "";
+  setPreview(null);
+  setArtPreview(null);
+  picked = null;
+  updateSend();
+}
+
+function applyKind(next) {
+  if (next === kind) return;
+  kind = next;
+  const ui = KIND_UI[next];
+  const art = next !== "canvas";
+  for (const b of document.querySelectorAll("#seg button")) b.classList.toggle("on", b.dataset.kind === next);
+  $("upTitle").textContent = ui.title;
+  $("infoTitle").textContent = ui.info;
+  $("drop").hidden = art;
+  $("artBox").hidden = !art;
+  $("rulesRow").hidden = art;
+  $("artRules").hidden = !art;
+  $("artRules").textContent = art ? ui.hint : "";
+  $("artOpts").hidden = !art;
+  for (const row of document.querySelectorAll(".keyRow")) row.hidden = !art;
+  $("keyNote").textContent = "";
+  $("artDropText").textContent = art ? ui.drop : "";
+  $("iSong").parentElement.hidden = art;
+  $("iAlbum").parentElement.hidden = next === "signature";
+  $("status").textContent = "";
+  info = null;
+  resetUpload();
+  renderInfo();
+}
+for (const b of document.querySelectorAll("#seg button")) b.onclick = () => applyKind(b.dataset.kind);
+
+function lum(r, g, b) {
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+// Same idea as the app's signature ink: strokes end up white on transparency.
+// A transparent PNG keeps its alpha (any colour becomes white); a scan on
+// white paper turns its darkness into alpha. Returns false for non-scans.
+function inkSignature(px) {
+  const total = px.length / 4;
+  let clear = 0;
+  let paper = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 250) { clear++; continue; }
+    if (lum(px[i], px[i + 1], px[i + 2]) >= 0.92) paper++;
+  }
+  if (clear / total > 0.1) {
+    for (let i = 0; i < px.length; i += 4) { px[i] = 255; px[i + 1] = 255; px[i + 2] = 255; }
+    return true;
+  }
+  if (paper / total < 0.4) return false;
+  for (let i = 0; i < px.length; i += 4) {
+    const a = Math.max(0, Math.min(1, (0.85 - lum(px[i], px[i + 1], px[i + 2])) / 0.5));
+    px[i] = 255; px[i + 1] = 255; px[i + 2] = 255;
+    px[i + 3] = Math.round(a * px[i + 3]);
+  }
+  return true;
+}
+
+// Same rule as the app's album logo paper: a white backdrop (all four
+// corners) becomes transparent, ink colours stay.
+function paperLogo(px, w, h) {
+  const isPaper = (i) => px[i + 3] >= 250 && Math.min(px[i], px[i + 1], px[i + 2]) >= 250;
+  const corners = [0, (w - 1) * 4, (h - 1) * w * 4, (h * w - 1) * 4];
+  if (!corners.every(isPaper)) return;
+  for (let i = 0; i < px.length; i += 4) {
+    const a = px[i + 3];
+    if (!a) continue;
+    const lowest = Math.min(px[i], px[i + 1], px[i + 2]);
+    const keep = lowest >= 250 ? 0 : lowest <= 215 ? 1 : (250 - lowest) / 35;
+    px[i + 3] = Math.round(keep * a);
+  }
+}
+
+// Makes a solid backdrop of any colour transparent. Starts from the four
+// corners (they must agree on one colour), floods inwards through every pixel
+// close to that colour and softens the edge so the logo keeps its own colours.
+// With opt.holes the same colour is also removed inside shapes, like the
+// middle of an "o". Returns the share of the image removed, 0 when there is
+// no solid backdrop.
+function keyBackground(px, w, h, opt) {
+  const at = (x, y) => (y * w + x) * 4;
+  const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)];
+  if (corners.some((i) => px[i + 3] < 250)) return 0;
+  const dist = (i, r, g, b) => {
+    const dr = px[i] - r;
+    const dg = px[i + 1] - g;
+    const db = px[i + 2] - b;
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+  };
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (const i of corners) { r += px[i]; g += px[i + 1]; b += px[i + 2]; }
+  r /= 4;
+  g /= 4;
+  b /= 4;
+  if (corners.some((i) => dist(i, r, g, b) > 40)) return 0;
+
+  const tol = 10 + opt.tol * 1.1;
+  const soft = tol * 1.6;
+  const gone = new Uint8Array(w * h);
+  const stack = [];
+  const take = (p) => {
+    if (gone[p] || dist(p * 4, r, g, b) > tol) return;
+    gone[p] = 1;
+    stack.push(p);
+  };
+  for (let x = 0; x < w; x++) { take(x); take((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { take(y * w); take(y * w + w - 1); }
+  while (stack.length) {
+    const p = stack.pop();
+    const x = p % w;
+    const y = (p - x) / w;
+    if (x > 0) take(p - 1);
+    if (x < w - 1) take(p + 1);
+    if (y > 0) take(p - w);
+    if (y < h - 1) take(p + w);
+  }
+  if (opt.holes) {
+    for (let p = 0; p < w * h; p++) {
+      if (!gone[p] && dist(p * 4, r, g, b) <= tol) gone[p] = 1;
+    }
+  }
+
+  // One soft ring: edge pixels that are still part backdrop get partial
+  // alpha, and their colour is un-mixed from the backdrop so no halo is left.
+  const ring = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * w + x;
+      if (gone[p]) continue;
+      const touches = (x > 0 && gone[p - 1]) || (x < w - 1 && gone[p + 1]) ||
+        (y > 0 && gone[p - w]) || (y < h - 1 && gone[p + w]);
+      if (touches) ring.push(p);
+    }
+  }
+  for (const p of ring) {
+    const i = p * 4;
+    const d = dist(i, r, g, b);
+    if (d >= soft) continue;
+    const a = Math.max(0, (d - tol) / (soft - tol));
+    if (a < 0.08) { gone[p] = 1; continue; }
+    px[i] = Math.max(0, Math.min(255, (px[i] - (1 - a) * r) / a));
+    px[i + 1] = Math.max(0, Math.min(255, (px[i + 1] - (1 - a) * g) / a));
+    px[i + 2] = Math.max(0, Math.min(255, (px[i + 2] - (1 - a) * b) / a));
+    px[i + 3] = Math.round(a * px[i + 3]);
+  }
+
+  let removed = 0;
+  for (let p = 0; p < w * h; p++) {
+    if (gone[p]) { px[p * 4 + 3] = 0; removed++; }
+  }
+  return Math.round((removed * 100) / (w * h));
+}
+
+function cropToInk(cv) {
+  const w = cv.width;
+  const h = cv.height;
+  const px = cv.getContext("2d").getImageData(0, 0, w, h).data;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1, ink = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (px[(y * w + x) * 4 + 3] <= 12) continue;
+      ink++;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < 0) return null;
+  const pad = Math.round(Math.max(x1 - x0 + 1, y1 - y0 + 1) * 0.04);
+  const sx = Math.max(0, x0 - pad);
+  const sy = Math.max(0, y0 - pad);
+  const sw = Math.min(w, x1 + 1 + pad) - sx;
+  const sh = Math.min(h, y1 + 1 + pad) - sy;
+  const out = document.createElement("canvas");
+  out.width = sw;
+  out.height = sh;
+  out.getContext("2d").drawImage(cv, sx, sy, sw, sh, 0, 0, sw, sh);
+  return { canvas: out, coverage: ink / (sw * sh) };
+}
+
+function canvasBlob(cv) {
+  return new Promise((resolve, reject) => {
+    cv.toBlob((b) => (b ? resolve(b) : reject(new Error("unreadable"))), "image/png");
+  });
+}
+
+async function fitPng(cv) {
+  let current = cv;
+  let blob = await canvasBlob(current);
+  for (let i = 0; i < 4 && blob.size > ART_MAX_BYTES; i++) {
+    const next = document.createElement("canvas");
+    next.width = Math.max(1, Math.round(current.width * 0.8));
+    next.height = Math.max(1, Math.round(current.height * 0.8));
+    next.getContext("2d").drawImage(current, 0, 0, next.width, next.height);
+    current = next;
+    blob = await canvasBlob(current);
+  }
+  return { blob, width: current.width, height: current.height };
+}
+
+function readImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("unreadable")); };
+    img.src = url;
+  });
+}
+
+const isSvg = (f) => f.type === "image/svg+xml" || /\.svg$/i.test(f.name || "");
+
+// An SVG is drawn once, as a plain image, and only the PNG leaves the browser.
+// Scripts and outside files never run in that mode. Its size is set from the
+// width, height or viewBox so every browser reports one and the longest side
+// lands at 1200 px.
+async function svgImage(file) {
+  const doc = new DOMParser().parseFromString(await file.text(), "image/svg+xml");
+  const root = doc.documentElement;
+  if (!root || root.nodeName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) {
+    throw new Error("unreadable");
+  }
+  const size = (name) => {
+    const raw = root.getAttribute(name) || "";
+    return /%/.test(raw) ? NaN : parseFloat(raw);
+  };
+  let w = size("width");
+  let h = size("height");
+  const vb = (root.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const hasBox = vb.length === 4 && vb[2] > 0 && vb[3] > 0;
+  if (!(w > 0 && h > 0) && hasBox) { w = vb[2]; h = vb[3]; }
+  if (!(w > 0 && h > 0)) throw new Error("unreadable");
+  const k = 1200 / Math.max(w, h);
+  if (!hasBox) root.setAttribute("viewBox", "0 0 " + w + " " + h);
+  root.setAttribute("width", String(Math.round(w * k)));
+  root.setAttribute("height", String(Math.round(h * k)));
+  const blob = new Blob([new XMLSerializer().serializeToString(root)], { type: "image/svg+xml" });
+  return readImage(blob);
+}
+
+async function processArtwork(file, forKind) {
+  const img = isSvg(file) ? await svgImage(file) : await readImage(file);
+  const sw = img.naturalWidth;
+  const sh = img.naturalHeight;
+  if (!sw || !sh) throw new Error("unreadable");
+  const scale = Math.min(1, ART_MAX_SIDE / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * scale));
+  const h = Math.max(1, Math.round(sh * scale));
+  const cv = document.createElement("canvas");
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const frame = ctx.getImageData(0, 0, w, h);
+  const keyed = artBgState.on ? keyBackground(frame.data, w, h, artBgState) : -1;
+  $("keyNote").textContent = keyed < 0 ? "" : keyed === 0
+    ? "No solid background found, so nothing was removed."
+    : "Background removed (" + keyed + "% of the image).";
+  ctx.putImageData(frame, 0, 0);
+  const cropped = cropToInk(cv);
+  if (!cropped) throw new Error("empty");
+  if (cropped.coverage < 0.004) throw new Error("sparse");
+  return fitPng(cropped.canvas);
+}
+
+const isGif = (f) => f.type === "image/gif" || /\.gif$/i.test(f.name || "");
+
+// An album logo GIF is sent untouched so its animation survives; only the
+// header is read here. The server checks the real header again.
+async function gifInfo(file) {
+  if (!isAdmin) throw new Error("gifadmin");
+  const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+  const sig = String.fromCharCode(...head.slice(0, 6));
+  if (head.length < 10 || (sig !== "GIF87a" && sig !== "GIF89a")) throw new Error("badgif");
+  const width = head[6] | (head[7] << 8);
+  const height = head[8] | (head[9] << 8);
+  if (!width || !height) throw new Error("badgif");
+  $("keyNote").textContent = "Background removal is skipped for animated GIFs.";
+  return { blob: file, width, height, gif: true };
+}
+
+function renderChecks(rows) {
+  const list = $("checks");
+  list.innerHTML = "";
+  let allOk = true;
+  for (const [label, ok] of rows) {
+    const li = document.createElement("li");
+    li.className = ok ? "ok" : "bad";
+    li.textContent = (ok ? "\u2713  " : "\u2715  ") + label;
+    list.appendChild(li);
+    if (!ok) allOk = false;
+  }
+  return allOk;
+}
+
+$("artFile").onchange = async () => {
+  const file = $("artFile").files[0];
+  const forKind = kind;
+  $("checks").innerHTML = "";
+  picked = null;
+  updateSend();
+  if (!file) { setArtPreview(null); return; }
+  $("status").textContent = "Processing...";
+  try {
+    const out = forKind === "album" && isGif(file) ? await gifInfo(file) : await processArtwork(file, forKind);
+    if (forKind !== kind) return;
+    setArtPreview(out.blob);
+    const rules = ART_RULES[forKind];
+    const aspect = out.width / out.height;
+    const allOk = renderChecks([
+      [out.gif ? "Animated GIF kept as is" : "Converted to PNG", true],
+      ["Size " + out.width + "x" + out.height + " (width " + rules.minW + " to " + rules.maxW + ", height " + rules.minH + " to " + rules.maxH + ")",
+        out.width >= rules.minW && out.width <= rules.maxW && out.height >= rules.minH && out.height <= rules.maxH],
+      ["Shape " + aspect.toFixed(1) + " : 1 (" + rules.minAspect + " to " + rules.maxAspect + ")",
+        aspect >= rules.minAspect && aspect <= rules.maxAspect],
+      ["File " + (out.blob.size / 1048576).toFixed(2) + " MB (max " + (out.gif ? 3 : 1) + " MB)", out.blob.size <= (out.gif ? ART_GIF_MAX_BYTES : ART_MAX_BYTES)]
+    ]);
+    $("status").textContent = "";
+    if (allOk) { picked = { blob: out.blob, width: out.width, height: out.height, gif: !!out.gif }; updateSend(); }
+  } catch (error) {
+    if (forKind !== kind) return;
+    setArtPreview(null);
+    renderChecks([[ART_ERRORS[error.message] || "Image could not be processed", false]]);
+    $("status").textContent = "";
+  }
+};
+
+const artBgState = { on: true, tol: 35, holes: false };
+let artReDelay = 0;
+
+// Runs the same file through the pipeline again with the new options.
+function reprocessArt() {
+  clearTimeout(artReDelay);
+  artReDelay = setTimeout(() => {
+    if ($("artFile").files[0]) $("artFile").onchange();
+  }, 200);
+}
+$("optBg").onchange = () => { artBgState.on = $("optBg").checked; reprocessArt(); };
+$("optTol").oninput = () => { artBgState.tol = Number($("optTol").value); reprocessArt(); };
+$("optHoles").onchange = () => { artBgState.holes = $("optHoles").checked; reprocessArt(); };
+for (const chip of document.querySelectorAll("#bgChips button")) {
+  chip.onclick = () => {
+    for (const other of document.querySelectorAll("#bgChips button")) other.classList.toggle("on", other === chip);
+    $("artDrop").classList.remove("bgDark", "bgCheck", "bgLight");
+    $("artDrop").classList.add(chip.dataset.bg);
+  };
+}
+
+async function sendArtwork() {
+  if (!infoReady() || !picked) { $("status").textContent = "Paste the info from the app first."; return; }
+  if (!session()) { $("status").textContent = "Sign in with Telegram first."; return; }
+  $("send").disabled = true;
+  $("status").textContent = "Uploading...";
+  try {
+    const name = await uploadVideo(picked.blob, kind, picked.gif);
+    await api("upload", {
+      action: "submit",
+      kind,
+      name,
+      artist: info.artist,
+      album: kind === "album" ? info.album : ""
+    });
+    $("status").textContent = "";
+    info = null;
+    resetUpload();
+    renderInfo();
+    show("mine");
+  } catch (error) {
+    const known = {
+      limit_reached: "Daily upload limit reached (5 per day).",
+      not_member: "Your account is not a member of the Zenith group.",
+      login_required: "Sign in with Telegram first.",
+      spec_invalid: "Image size does not match the requirements.",
+      file_invalid: "Invalid image file.",
+      bad_text: "Artist or album is missing or too long.",
+      duplicate: "A signature or album logo for this artist or album already exists."
+    };
+    $("status").textContent = "Failed: " + (known[error.message] || error.message);
+    $("send").disabled = false;
+  }
+}
+
+let artRun = 0;
+
+async function loadArtworks() {
+  const run = ++artRun;
+  const sec = $("artSec");
+  const list = $("artList");
+  list.innerHTML = "";
+  if (!session()) { sec.hidden = true; return; }
+  try {
+    const data = await api("mine", { action: "artworks" });
+    if (run !== artRun) return;
+    const items = (data.items || []).filter((i) => i.kind);
+    sec.hidden = !items.length;
+    const labels = { approved: "Approved", pending: "Pending", rejected: "Rejected" };
+    for (const it of items) {
+      const cell = document.createElement("div");
+      cell.className = "artCell";
+      const img = document.createElement("img");
+      img.src = it.url;
+      img.alt = "";
+      img.loading = "lazy";
+      cell.appendChild(img);
+      const cap = document.createElement("span");
+      cap.className = "artCap";
+      cap.textContent = (it.kind === "album" ? it.album + " \u00B7 " : "") + it.artist;
+      cell.appendChild(cap);
+      const del = document.createElement("button");
+      del.className = "delBtn";
+      del.setAttribute("aria-label", "Delete");
+      del.textContent = "\u00D7";
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        const sure = await askConfirm({
+          title: "Delete this image?",
+          text: "It will be permanently removed and can't be recovered.",
+          ok: "Delete"
+        });
+        if (!sure) return;
+        del.disabled = true;
+        try {
+          await api("mine", { action: "delete", id: it.id, coll: "artworks" });
+          loadArtworks();
+        } catch (error) {
+          del.disabled = false;
+        }
+      };
+      cell.appendChild(del);
+      if (it.status !== "approved") {
+        const badge = document.createElement("span");
+        badge.className = "badge " + it.status;
+        badge.textContent = labels[it.status] || it.status;
+        cell.appendChild(badge);
+      }
+      list.appendChild(cell);
+    }
+  } catch (error) {
+    if (run === artRun) sec.hidden = true;
+  }
+}
 
 function updateSend() {
-  $("send").disabled = !(picked && info);
+  $("send").disabled = !(picked && infoReady());
 }
 
 function renderInfo() {
@@ -604,11 +1195,11 @@ function renderInfo() {
 
 $("paste").onclick = async () => {
   const parsed = await readClipboardInfo();
-  if (!parsed.song || !parsed.artist) {
+  if (!parsed.artist || (kind === "canvas" && !parsed.song) || (kind === "album" && !parsed.album)) {
     $("status").textContent = "Copied format not recognized. Copy the song info from the app and try again.";
     return;
   }
-  info = parsed;
+  info = kind === "signature" ? { ...parsed, artist: primaryArtist(parsed.artist) } : parsed;
   renderInfo();
   $("status").textContent = "Song info pasted successfully.";
 };
@@ -629,8 +1220,8 @@ function inspect(file) {
   });
 }
 
-async function uploadVideo(file) {
-  const ticket = await api("upload", { action: "ticket" });
+async function uploadVideo(file, kind, gif) {
+  const ticket = await api("upload", kind ? { action: "ticket", kind, ext: gif ? "gif" : "png" } : { action: "ticket" });
   if (DEV && ticket.name === "dev.mp4") return ticket.name;
   if (!ticket.uploadUrl || !ticket.name) throw new Error("upload permission was not granted");
   const prog = $("prog");
@@ -641,7 +1232,7 @@ async function uploadVideo(file) {
     await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("PUT", ticket.uploadUrl);
-      xhr.setRequestHeader("Content-Type", "video/mp4");
+      xhr.setRequestHeader("Content-Type", kind ? (gif ? "image/gif" : "image/png") : "video/mp4");
       xhr.setRequestHeader("cache-control", "max-age=31536000");
       xhr.upload.onprogress = (e) => {
         if (!e.lengthComputable) return;
@@ -715,6 +1306,7 @@ $("file").onchange = async () => {
 };
 
 $("send").onclick = async () => {
+  if (kind !== "canvas") { await sendArtwork(); return; }
   if (!info) { $("status").textContent = "Paste the song info from the app first."; return; }
   const { song, artist, album } = info;
   if (!picked) return;
@@ -747,7 +1339,7 @@ $("send").onclick = async () => {
       spec_invalid: "Video specifications do not match.",
       file_invalid: "Invalid video file.",
       bad_text: "Title, artist, or album is too long.",
-      duplicate: "You already uploaded a canvas for this song."
+      duplicate: "A canvas for this song already exists."
     };
     $("status").textContent = "Failed: " + (known[error.message] || error.message);
     $("send").disabled = false;
@@ -757,7 +1349,7 @@ $("send").onclick = async () => {
 let feedItems = [];
 let feedLoaded = false;
 let feedGuest = true;
-const GUEST_FEED_LIMIT = 10;
+const FEED_LIMIT = 5;
 
 const feedObserver = new IntersectionObserver((entries) => {
   for (const e of entries) {
@@ -861,10 +1453,11 @@ function renderFeed() {
   const feed = $("feed");
   feedObserver.disconnect();
   feed.innerHTML = "";
-  const all = feedItems.filter((i) => !q || norm((i.data.song || "") + " " + (i.data.artist || "")).includes(q));
+  const pool = isAdmin ? feedItems : feedItems.slice(0, FEED_LIMIT);
+  const all = pool.filter((i) => !q || norm((i.data.song || "") + " " + (i.data.artist || "")).includes(q));
   feedGuest = !session();
-  const locked = feedGuest && all.length > GUEST_FEED_LIMIT;
-  const list = locked ? all.slice(0, GUEST_FEED_LIMIT) : all;
+  const locked = !isAdmin && feedItems.length > FEED_LIMIT;
+  const list = all;
   $("findStatus").textContent = list.length ? "" : "No canvases yet.";
   for (const item of list) {
     const el = slide(item.id, item.data);
@@ -881,14 +1474,10 @@ function gateSlide() {
   const inner = document.createElement("div");
   inner.className = "gateBox";
   const title = document.createElement("b");
-  title.textContent = "Want to see more canvases?";
+  title.textContent = "Preview limit reached";
   const sub = document.createElement("span");
-  sub.textContent = "Sign in with Telegram to unlock the full feed.";
-  const btn = document.createElement("button");
-  btn.className = "primary";
-  btn.textContent = "Sign in";
-  btn.onclick = () => show("mine");
-  inner.append(title, sub, btn);
+  sub.textContent = "Only the first " + FEED_LIMIT + " canvases are shown here.";
+  inner.append(title, sub);
   box.appendChild(inner);
   return box;
 }
@@ -1098,6 +1687,111 @@ async function loadMine() {
 }
 
 show("browse");
+</script>
+<script>
+(function () {
+  var box = document.getElementById("maint");
+  var msg = document.getElementById("maintMsg");
+  var bar = document.getElementById("maintBar");
+  var main = document.querySelector("main");
+  var btn = document.getElementById("maintAdmin");
+  var link = document.getElementById("maintLink");
+  var hint = document.getElementById("maintHint");
+  var defaultMsg = msg.textContent;
+  var shown = false;
+  var loginRun = 0;
+
+  function token() {
+    try {
+      var s = JSON.parse(localStorage.getItem("zc_session") || "null");
+      return s && s.token ? String(s.token) : "";
+    } catch (e) { return ""; }
+  }
+
+  function apply(state) {
+    var maint = !!(state && state.maintenance);
+    var admin = !!(state && state.admin);
+    var block = maint && !admin;
+    bar.hidden = !(maint && admin);
+    if (block) {
+      msg.textContent = String(state.message || "").trim() || defaultMsg;
+      document.querySelectorAll("video").forEach(function (v) { try { v.pause(); } catch (e) {} });
+    }
+    if (block === shown) return;
+    shown = block;
+    box.hidden = !block;
+    main.hidden = block;
+    document.documentElement.style.overflow = block ? "hidden" : "";
+  }
+
+  async function check() {
+    try {
+      var headers = {};
+      var t = token();
+      if (t) headers.Authorization = "Bearer " + t;
+      var res = await fetch("/api/status", { cache: "no-store", headers: headers });
+      if (res.ok) {
+        var data = await res.json();
+        apply(data);
+        return data;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function say(text) {
+    hint.hidden = !text;
+    hint.textContent = text || "";
+  }
+
+  async function authCall(body) {
+    var res = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    var data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+    return data;
+  }
+
+  btn.onclick = async function () {
+    var run = ++loginRun;
+    btn.disabled = true;
+    link.hidden = true;
+    say("Preparing login...");
+    try {
+      var start = await authCall({ action: "start" });
+      link.href = start.link;
+      link.hidden = false;
+      window.open(start.link, "_blank");
+      say("Waiting for confirmation in Telegram...");
+      var until = Date.now() + 5 * 60 * 1000;
+      while (run === loginRun && Date.now() < until) {
+        await sleep(2000);
+        var data = await authCall({ action: "poll", code: start.code });
+        if (data.token) {
+          localStorage.setItem("zc_session", JSON.stringify({ token: data.token, name: (data.user && data.user.name) || "" }));
+          var state = await check();
+          if (state && state.admin) { location.reload(); return; }
+          link.hidden = true;
+          say("This account is not an admin.");
+          btn.disabled = false;
+          return;
+        }
+      }
+      link.hidden = true;
+      say("Login expired. Please try again.");
+    } catch (e) {
+      link.hidden = true;
+      say(e.message === "login_expired" ? "Login expired. Please try again." : "Login failed. Please try again.");
+    }
+    btn.disabled = false;
+  };
+
+  check();
+  setInterval(check, 15000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) check(); });
+})();
 </script>
 </body>
 </html>

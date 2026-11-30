@@ -41,12 +41,16 @@ object ArtistSignatureRepository {
 
     private const val TAG = "ArtistSignature"
     private const val CACHE_SIZE = 64
+    private const val MISS_TTL_MS = 3 * 60 * 1000L
     const val MAX_BASE_URL_LENGTH = 500
 
     /** Rebuilt at runtime; must match the APP_KEY secret on the signature Worker. */
     private val APP_KEY: String by lazy { com.music.zenith.ui.performance.FrameTuning.budget() }
 
-    private class Entry(val signature: ArtistSignature?)
+    private class Entry(val signature: ArtistSignature?, val at: Long = System.currentTimeMillis()) {
+        /** A found signature stays; an empty answer is only trusted for [MISS_TTL_MS]. */
+        fun fresh(): Boolean = signature != null || System.currentTimeMillis() - at < MISS_TTL_MS
+    }
 
     private val cache = object : LinkedHashMap<String, Entry>(CACHE_SIZE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>) =
@@ -79,14 +83,14 @@ object ArtistSignatureRepository {
     fun cached(artistName: String, baseUrl: String?): ArtistSignature? {
         if (baseUrl.isNullOrEmpty()) return null
         val key = cacheKey(artistName, baseUrl) ?: return null
-        return synchronized(cache) { cache[key] }?.signature
+        return synchronized(cache) { cache[key] }?.takeIf { it.fresh() }?.signature
     }
 
     /** The best signature for [artistName], or null. Never throws. */
     suspend fun signatureFor(artistName: String, baseUrl: String?): ArtistSignature? {
         if (baseUrl.isNullOrEmpty()) return null
         val key = cacheKey(artistName, baseUrl) ?: return null
-        synchronized(cache) { cache[key] }?.let {
+        synchronized(cache) { cache[key] }?.takeIf { it.fresh() }?.let {
             Log.d(TAG, "cache hit for $artistName: ${it.signature?.imageUrl}")
             return it.signature
         }

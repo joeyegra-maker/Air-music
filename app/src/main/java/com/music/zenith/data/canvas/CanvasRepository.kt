@@ -97,8 +97,10 @@ object CanvasRepository {
                         CanvasProvider.ZENITH -> CommunityCanvas.search(title, artist, album)
                         CanvasProvider.VIVI -> ViviCanvas.search(title, artist, album)
                         CanvasProvider.APPLE_MUSIC -> AppleMusicCanvas.search(title, artist, album)
+                        CanvasProvider.M8TEC -> M8tecCanvas.search(title, artist, album)
                         CanvasProvider.TIDAL -> TidalCanvas.search(title, artist, album)
                         CanvasProvider.SPOTIFY -> SpotifyCanvas.search(title, artist, album)
+                        CanvasProvider.BOIDU -> BoiduCanvas.search(title, artist, album)
                     }
                 },
             ) { it.matches(title, artist, album) }
@@ -176,8 +178,10 @@ object CanvasRepository {
                         CanvasProvider.ZENITH -> CommunityCanvas.searchAlbum(name, credit)
                         CanvasProvider.VIVI -> ViviCanvas.searchAlbum(name, credit)
                         CanvasProvider.APPLE_MUSIC -> AppleMusicCanvas.searchAlbum(name, credit)
+                        CanvasProvider.M8TEC -> M8tecCanvas.searchAlbum(name, credit)
                         CanvasProvider.TIDAL -> TidalCanvas.searchAlbum(name, credit)
                         CanvasProvider.SPOTIFY -> SpotifyCanvas.searchAlbum(name, credit)
+                        CanvasProvider.BOIDU -> BoiduCanvas.searchAlbum(name, credit)
                     }
                 },
             ) { it.matches(name, credit, name) }
@@ -238,6 +242,7 @@ object CanvasRepository {
         for (provider in order) {
             val found = runCatching { lookup(provider) }
                 .onFailure { Log.d(TAG, "source failed: ${it.message}") }
+                .map { it?.copy(provider = provider) }
                 .getOrNull()
                 ?: continue
             if (!accept(found)) {

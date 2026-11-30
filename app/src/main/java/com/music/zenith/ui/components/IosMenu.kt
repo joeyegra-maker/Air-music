@@ -161,11 +161,16 @@ fun Modifier.iosMenuPanel(
     /** Opasitas slab di atas frost (0..1); null memakai bawaan menu. */
     frostAlpha: Float? = null,
     /** Menambah rim Liquid Glass app di tepi panel. */
-    glassRim: Boolean = false,
+    glassRim: Boolean = true,
 ): Modifier {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val blurs = translucent && !reduceDynamicBlur
-    val backdropFrost = blurs && backdrop != null && isGlassSupported()
+    // A page snapshot draws nothing until its still has landed, which on a
+    // busy page can take longer than the menu waits. Over it the slab alone
+    // is 20% see-through and the page shows crisp through it, so the page's
+    // live haze (or the opaque slab) stands in until the still is in.
+    val stillMissing = backdrop is SnapshotBackdrop && !backdrop.hasStill
+    val backdropFrost = blurs && backdrop != null && isGlassSupported() && !stillMissing
     val hazeFrost = blurs && !backdropFrost && hazeState != null
     val fill = fillOverride ?: if (backdropFrost || hazeFrost) {
         colors.fill.copy(alpha = frostAlpha ?: if (colors.dark) 0.80f else 0.72f)
@@ -453,7 +458,7 @@ fun <T : Any> IosMenuPopover(
     placement: IosMenuPlacement = IosMenuPlacement.Auto,
     dimBackground: Boolean = true,
     /** Menambah rim Liquid Glass app di tepi panel. */
-    glassRim: Boolean = false,
+    glassRim: Boolean = true,
     frostAlpha: Float? = null,
     /** Shifts an [IosMenuPlacement.AboveStart] panel sideways from the anchor's leading edge; negative is left. */
     startOffset: Dp = 0.dp,

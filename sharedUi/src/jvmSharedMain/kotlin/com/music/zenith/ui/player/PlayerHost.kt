@@ -44,6 +44,12 @@ interface PlayerHost {
     /** Drops every cached canvas answer and clip for [song]. Debug panel only. */
     fun forgetCanvas(song: Song) {}
 
+    /** Setelan fade canvas per sumber yang tersimpan; hanya untuk panel debug. */
+    fun loadCanvasTuning(): String? = null
+
+    /** Menyimpan setelan fade canvas per sumber agar bertahan setelah app ditutup. */
+    fun saveCanvasTuning(text: String) {}
+
     /** Looks a Canvas up for [song]; null is the normal answer. */
     suspend fun canvasFor(song: Song): CanvasArtwork?
 

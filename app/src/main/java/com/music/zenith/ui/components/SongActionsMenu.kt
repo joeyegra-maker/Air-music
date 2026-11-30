@@ -204,6 +204,8 @@ fun SongActionsMenu(
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
     var pickingSleepTimer by remember { mutableStateOf(false) }
     var pickingSpeed by remember { mutableStateOf(false) }
+    // The rarer rows live on a second page, swapped in place by "More".
+    var showingMore by remember(song.videoId) { mutableStateOf(false) }
     // A menu has no pages to swap, so Song Info opens as a dialog.
     if (showingSongInfo) SongInfoDialog(song) { showingSongInfo = false }
     // Neutral rather than the sleeve's colours: the panel floats over the page
@@ -224,10 +226,24 @@ fun SongActionsMenu(
         fun startsGroup(): Boolean = drawnAny.also { drawnAny = true }
         val canRate = isOffline || signedIn
         val shareAction = onShare?.takeIf { !isOffline }
+        val hasMore = onRollbackToOriginal != null || onUpgradeQuality != null ||
+            onToggleAudioVersion != null || showSleepTimer || onLyricsOffset != null ||
+            onCopyLog != null || onToggleSpatialAudio != null || onRemoveFromCache != null ||
+            onRemoveFromHistory != null || (onUploadToWebDav != null && isOffline)
+
+        // The second page opens with the way back.
+        if (showingMore) {
+            startsGroup()
+            ActionRow(
+                icon = SfIcons.ArrowBack,
+                label = stringResource(R.string.back),
+                accent = palette.accent,
+            ) { showingMore = false }
+        }
 
         // Leads with the actions it is opened for most, as tiles: the rating
         // — kept up after a tap, so the new state shows in place — and Share.
-        if (canRate || shareAction != null) {
+        if (!showingMore && (canRate || shareAction != null)) {
             if (startsGroup()) IosMenuSeparator()
             IosMenuQuickActions {
                 if (canRate) {
@@ -263,7 +279,7 @@ fun SongActionsMenu(
         // a substituted copy, the other for a track held on YouTube's own —
         // and between them they are the whole of the choice, which is why they
         // sit in the same group.
-        if (onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null) {
+        if (showingMore && (onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null)) {
             if (startsGroup()) IosMenuSeparator()
             (onRollbackToOriginal ?: onUpgradeQuality)?.let {
                 ActionRow(
@@ -305,7 +321,7 @@ fun SongActionsMenu(
         // player's own pair: a heart that files the track under this device's
         // Liked playlist, and the device's playlists. [likeStatus] is that
         // playlist's answer there, not YouTube's, and neither needs an account.
-        if (canRate || canAddToPlaylist) {
+        if (!showingMore && (canRate || canAddToPlaylist)) {
             if (startsGroup()) IosMenuSeparator()
             ActionRow(
                 icon = SfIcons.AddToPlaylist,
@@ -327,7 +343,7 @@ fun SongActionsMenu(
         // ride in this group rather than one of their own because for a
         // device file they can all be absent, and a group may not be empty.
         // A queue row's own actions, ahead of the rest.
-        if (onPlayNow != null || onRemoveFromQueue != null) {
+        if (!showingMore && (onPlayNow != null || onRemoveFromQueue != null)) {
             if (startsGroup()) IosMenuSeparator()
             onPlayNow?.let {
                 ActionRow(
@@ -353,6 +369,7 @@ fun SongActionsMenu(
             }
         }
 
+        if (!showingMore) {
         if (startsGroup()) IosMenuSeparator()
         ActionRow(
             icon = SfIcons.Radio,
@@ -377,26 +394,11 @@ fun SongActionsMenu(
             )
         }
         DownloadRow(song, palette, isOffline, onDownload)
-        onRemoveFromCache?.let {
-            ActionRow(
-                icon = SfIcons.Trash,
-                label = stringResource(R.string.remove_from_cache),
-                accent = palette.accent,
-                onClick = it,
-            )
-        }
-        WebDavUploadRow(song, palette, isOffline, onUploadToWebDav)
-        onRemoveFromHistory?.let {
-            ActionRow(
-                icon = SfIcons.History,
-                label = stringResource(R.string.remove_from_history),
-                accent = palette.accent,
-                onClick = it,
-            )
         }
 
+        if (!showingMore) {
         if (startsGroup()) IosMenuSeparator()
-        // Names where each one leads under it, as a menu's "Go to" does.
+        // One line each, without the album or artist name: the player already shows both.
         when (val id = song.albumId) {
             null -> if (resolvingLinks) {
                 LoadingActionRow(SfIcons.Album, stringResource(R.string.open_album), palette)
@@ -405,7 +407,6 @@ fun SongActionsMenu(
                 SfIcons.Album,
                 stringResource(R.string.open_album),
                 accent = palette.accent,
-                description = song.albumName,
             ) { onOpenAlbum(id) }
         }
         when (val id = song.artistId) {
@@ -416,7 +417,6 @@ fun SongActionsMenu(
                 SfIcons.Artist,
                 stringResource(R.string.open_artist),
                 accent = palette.accent,
-                description = song.artist.takeIf { it.isNotBlank() },
             ) { onOpenArtist(id) }
         }
         ActionRow(SfIcons.Info, stringResource(R.string.song_info), accent = palette.accent) {
@@ -424,9 +424,18 @@ fun SongActionsMenu(
             if (openInfo != null) openInfo(song) else showingSongInfo = true
         }
 
+        if (hasMore) {
+            ActionRow(
+                icon = SfIcons.Sliders,
+                label = stringResource(R.string.more),
+                accent = palette.accent,
+            ) { showingMore = true }
+        }
+        }
+
         // The player's own: about the track playing right now rather than
         // about the song as a thing in a library.
-        if (showSleepTimer || onLyricsOffset != null || onCopyLog != null || onToggleSpatialAudio != null) {
+        if (showingMore && (showSleepTimer || onLyricsOffset != null || onCopyLog != null || onToggleSpatialAudio != null)) {
             if (startsGroup()) IosMenuSeparator()
             if (showSleepTimer) {
                 ActionRow(
@@ -473,6 +482,30 @@ fun SongActionsMenu(
             // Last: the one row here nobody reaches for by accident.
             onCopyLog?.let {
                 ActionRow(SfIcons.Bug, stringResource(R.string.copy_log), accent = palette.accent, onClick = it)
+            }
+        }
+
+        // What is kept of the track: the file and history rows, on the second page.
+        if (showingMore) {
+            if (onRemoveFromCache != null || onRemoveFromHistory != null) {
+                if (startsGroup()) IosMenuSeparator()
+            }
+            onRemoveFromCache?.let {
+                ActionRow(
+                    icon = SfIcons.Trash,
+                    label = stringResource(R.string.remove_from_cache),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
+            WebDavUploadRow(song, palette, isOffline, onUploadToWebDav)
+            onRemoveFromHistory?.let {
+                ActionRow(
+                    icon = SfIcons.History,
+                    label = stringResource(R.string.remove_from_history),
+                    accent = palette.accent,
+                    onClick = it,
+                )
             }
         }
     }

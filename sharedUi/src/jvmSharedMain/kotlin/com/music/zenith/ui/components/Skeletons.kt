@@ -443,7 +443,7 @@ private fun androidx.compose.foundation.lazy.LazyItemScope.skeletonLeave(): Modi
 fun LazyListScope.detailSkeleton(isArtist: Boolean) {
     if (isArtist) {
         item(key = "skeleton:detail:actions") {
-            Column(skeletonLeave().enterReveal(540).graphicsLayer { alpha = 0.4f }) {
+            Column(skeletonLeave().zIndex(1f).enterReveal(540).graphicsLayer { alpha = 0.4f }) {
                 DetailActionsSkeleton(isArtist = true)
                 Spacer(Modifier.height(22.dp))
             }

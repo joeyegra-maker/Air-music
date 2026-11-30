@@ -129,6 +129,8 @@ fun PlayerPanel(
     scrimAlpha: Float,
     onLaidOut: (IntSize) -> Unit,
     modifier: Modifier = Modifier,
+    /** The page's Haze source, so the panel starts from the same frost as the non-glass pill. */
+    hazeState: dev.chrisbanes.haze.HazeState? = null,
     /** Drawn above the panel in the window, unclipped — the ⋯ menu. */
     overlay: @Composable BoxScope.() -> Unit = {},
     content: @Composable () -> Unit,
@@ -150,7 +152,7 @@ fun PlayerPanel(
     val miniVisible by remember(dock, rowUntil) {
         derivedStateOf { dock != null && dock.openFraction() < rowUntil }
     }
-    val glassOn = LocalLiquidGlassEnabled.current && isGlassSupported()
+    val glassOn = com.music.zenith.ui.components.LocalNavBarGlass.current && isGlassSupported()
     // The pill's own liquid glass is the container, so pill and panel are one
     // surface. As it opens, a plain fill comes in over the glass (see
     // [PlayerDock.panelFill]) and the glass is dropped once that is opaque,
@@ -165,7 +167,8 @@ fun PlayerPanel(
             edgeDepth = com.music.zenith.data.settings.GlassBarMetrics.layout.edgeDepth,
         )
         glassOn -> Modifier
-        else -> Modifier.background(dock?.panelColor ?: PanelFallbackFill, shape)
+        glassNeeded -> com.music.zenith.ui.components.navFrostModifier(shape, hazeState)
+        else -> Modifier
     }
 
     Box(
@@ -218,6 +221,18 @@ fun PlayerPanel(
                 }
             }
             Box(Modifier.fillMaxSize().clip(shape)) {
+                // Blur cover yang sama dengan latar player, sejajar dengannya. Isi player
+                // memudar di atasnya saat panel bergerak, jadi yang tersisa di bawah adalah
+                // blur yang identik, bukan warna solid. Naik/turun bersama fill panel.
+                val panelBlur = dock?.panelBlur
+                if (dock != null && !covered && panelBlur != null) {
+                    FullArtworkBlurBackdrop(
+                        image = panelBlur,
+                        modifier = Modifier
+                            .windowSized(dock) { full }
+                            .graphicsLayer { alpha = dock.panelFill(fillUntil) },
+                    )
+                }
                 Box(
                     (if (dock != null) Modifier.windowSized(dock) { full } else Modifier.fillMaxSize())
                         .graphicsLayer {
@@ -239,14 +254,14 @@ fun PlayerPanel(
                     // Inline in the tab bar the pill is narrow and drops its
                     // skip button; the row does the same.
                     // The plain mini player is never inline: it always has its skip button.
-                    val showNext = !glassOn || pill == null || pill.width > windowWidth * 0.8f
+                    val showNext = pill == null || pill.width > windowWidth * 0.8f
                     PanelMiniRow(
                         dock = dock,
                         song = song,
                         isPlaying = isPlaying,
                         isLoading = isLoading,
                         showNext = showNext,
-                        glass = glassOn,
+                        glass = true,
                         controlsLocked = controlsLocked,
                         onBlockedControl = onBlockedControl,
                         onPlayPause = onPlayPause,

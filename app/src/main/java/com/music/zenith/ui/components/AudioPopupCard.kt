@@ -98,6 +98,7 @@ internal fun AudioPopupCard(
                         else -> Modifier.liveMenuFrost(hazeState, MenuFrostDark)
                     }
                 )
+                .liquidGlassRim(POPUP_CARD_SHAPE)
                 .touchGlow()
                 // Swallows the tap before it reaches the scrim behind, so
                 // touching the card itself never dismisses it.

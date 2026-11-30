@@ -115,8 +115,65 @@ class CrashActivity : Activity() {
         val own = trace.filter { it.startsWith("at com.music.zenith") }.take(4)
         val causes = trace.filter { it.startsWith("Caused by:") }.take(2)
         val lines = (own.ifEmpty { trace.filter { it.startsWith("at ") }.take(4) } + causes)
-        return lines.joinToString("\n") { it.replace("com.music.zenith.", "").take(220) }
+        return lines.joinToString("\n") { tidy(it) }
     }
+
+    /** Nama paket dan penanda R8 dipendekkan supaya baris stack trace muat di layar. */
+    private fun tidy(line: String): String = line
+        .replace("com.music.zenith.", "")
+        .replace(Regex("\\(r8-map-id-[0-9a-f]+:(\\d+)\\)"), "(r8:$1)")
+        .take(220)
+
+    private fun isOutOfMemory(): Boolean = errorText().contains("OutOfMemoryError")
+
+    /** Heap Java dari laporan: terpakai, dialokasi, maks. Null bila barisnya tidak ada. */
+    private fun heapParts(): List<String>? {
+        val raw = value("MEMORI DAN PENYIMPANAN", "Heap Java")
+        return Regex("terpakai (.+?), dialokasi (.+?), maks (.+)").find(raw)?.groupValues?.drop(1)
+    }
+
+    private fun heapSummary(): String {
+        val parts = heapParts() ?: return value("MEMORI DAN PENYIMPANAN", "Heap Java")
+        val percent = value("MEMORI DAN PENYIMPANAN", "Heap Java persen").let { if (it == "-") "?" else it }
+        return str(R.string.crash_heap_fmt, parts[0], parts[2], percent)
+    }
+
+    /** Penjelasan singkat untuk OutOfMemoryError; kosong untuk error lain. */
+    private fun hintText(): String {
+        if (!isOutOfMemory()) return ""
+        val parts = heapParts()
+        return str(R.string.crash_hint_oom, parts?.get(0) ?: "?", parts?.get(2) ?: "?")
+    }
+
+    /** Penyebab terdalam dari rantai "Caused by", kosong bila tidak ada. */
+    private fun rootCause(): String = section("STACK TRACE").lineSequence()
+        .map { it.trim() }
+        .lastOrNull { it.startsWith("Caused by: ") }
+        ?.removePrefix("Caused by: ")
+        ?.let { tidy(it) }
+        .orEmpty()
+
+    /** Di mana thread main berada saat crash, bila yang crash thread lain. */
+    private fun mainThreadLocation(): String {
+        val body = section("THREAD")
+        if ("Stack thread main:" !in body) return ""
+        val frames = body.substringAfter("Stack thread main:\n").lineSequence()
+            .takeWhile { it.startsWith("    at ") }
+            .map { it.trim().removePrefix("at ") }
+            .toList()
+        val own = frames.filter { it.startsWith("com.music.zenith") || it.startsWith("com.motion") }
+        return (frames.take(3) + own.take(3)).distinct().joinToString("\n") { "at " + tidy(it) }
+    }
+
+    private fun memoryRows(): List<Pair<String, String>> = listOf(
+        str(R.string.crash_heap) to heapSummary(),
+        str(R.string.crash_native_heap) to value("MEMORI DAN PENYIMPANAN", "Heap native"),
+        str(R.string.crash_process_memory) to value("MEMORI DAN PENYIMPANAN", "Memori proses (PSS)"),
+        str(R.string.crash_rss) to value("PROSES", "RSS"),
+        str(R.string.crash_threads) to value("THREAD", "Jumlah thread"),
+        str(R.string.crash_top_threads) to value("THREAD", "Kelompok thread"),
+        str(R.string.crash_open_files) to value("PROSES", "FD terbuka"),
+    ).filter { it.second != "-" }
 
     // Nilai di laporan ditulis untuk pengembang; di layar diterjemahkan lagi.
     private fun freeOf(raw: String): String {
@@ -161,7 +218,9 @@ class CrashActivity : Activity() {
         append("ZENITH CRASH (ringkasan)\n\n")
         append(shortError()).append("\n\n")
         append(location()).append("\n\n")
-        (appRows() + deviceRows()).forEach { append(it.first).append(": ").append(it.second).append('\n') }
+        rootCause().takeIf { it.isNotEmpty() }?.let { append("Root cause: ").append(it).append("\n\n") }
+        mainThreadLocation().takeIf { it.isNotEmpty() }?.let { append("Main thread:\n").append(it).append("\n\n") }
+        (appRows() + memoryRows() + deviceRows()).forEach { append(it.first).append(": ").append(it.second).append('\n') }
     }
 
     // ---- Tampilan ----
@@ -257,10 +316,25 @@ class CrashActivity : Activity() {
         card(content, str(R.string.crash_cause)) {
             addView(label(errorType(), 17f, COLOR_ERROR, bold = true), spaced(8))
             addView(code(shortError(), COLOR_TEXT), spaced(8))
+            val hint = hintText()
+            if (hint.isNotEmpty()) addView(label(hint, 13f, COLOR_MUTED), spaced(10))
+            val root = rootCause()
+            if (root.isNotEmpty()) {
+                addView(label(str(R.string.crash_root_cause), 12f, COLOR_MUTED, bold = true), spaced(12))
+                addView(code(root, COLOR_ERROR), spaced(4))
+            }
         }
         val where = location()
         if (where.isNotEmpty()) {
             card(content, str(R.string.crash_location)) { addView(code(where, COLOR_TEXT), spaced(8)) }
+        }
+        val mainAt = mainThreadLocation()
+        if (mainAt.isNotEmpty()) {
+            card(content, str(R.string.crash_main_thread)) { addView(code(mainAt, COLOR_TEXT), spaced(8)) }
+        }
+        val memory = memoryRows()
+        if (memory.isNotEmpty()) {
+            card(content, str(R.string.crash_memory)) { rows(memory) }
         }
         card(content, str(R.string.crash_device)) { rows(deviceRows()) }
         card(content, str(R.string.crash_app)) { rows(appRows()) }

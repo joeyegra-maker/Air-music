@@ -36,6 +36,11 @@ data class CanvasArtwork(
      * else keeps the square [url].
      */
     val portraitUrl: String? = null,
+    /**
+     * Penyedia yang menjawab klip ini, diisi [CanvasRepository]. Hanya untuk
+     * panel debug; null untuk klip dari cache lama.
+     */
+    val provider: CanvasProvider? = null,
 ) {
     /**
      * Whether this clip really belongs to the track we asked about.

@@ -245,6 +245,18 @@
     <string name="crash_cellular">모바일 데이터</string>
     <string name="crash_none">없음</string>
     <string name="crash_other">기타</string>
+    <string name="crash_root_cause">근본 원인</string>
+    <string name="crash_hint_oom">Java 힙 메모리가 부족합니다(%2$s 중 %1$s 사용). 스택 트레이스의 스레드는 할당이 실패한 위치일 뿐 원인이 아닐 수 있습니다. 아래에서 메인 스레드의 작업과 가장 많은 스레드를 확인하고, 앱이 얼마나 오래 실행되었는지 알려 주세요.</string>
+    <string name="crash_main_thread">충돌 시 메인 스레드</string>
+    <string name="crash_memory">메모리</string>
+    <string name="crash_heap">Java 힙</string>
+    <string name="crash_native_heap">네이티브 힙</string>
+    <string name="crash_process_memory">프로세스 메모리</string>
+    <string name="crash_rss">상주 메모리</string>
+    <string name="crash_threads">스레드 수</string>
+    <string name="crash_top_threads">가장 많은 스레드</string>
+    <string name="crash_open_files">열린 파일</string>
+    <string name="crash_heap_fmt">%2$s 중 %1$s (%3$s)</string>
     <string name="app_language">앱 언어</string>
     <string name="app_language_description">Zenith에서 사용할 언어를 선택해 주세요.</string>
     <string name="english">영어</string>
@@ -409,6 +421,15 @@
     <string name="glass_preset_save_current">현재 설정을 프리셋으로 저장</string>
     <string name="glass_preset_name">프리셋 이름</string>
     <string name="glass_preset_delete_title">프리셋 삭제</string>
+    <string name="glass_preset_share">프리셋 공유</string>
+    <string name="glass_preset_copied">프리셋 코드를 복사했어요. 원하는 사람에게 보내세요.</string>
+    <string name="glass_preset_import">코드로 프리셋 가져오기</string>
+    <string name="glass_preset_import_hint">프리셋 코드 붙여넣기</string>
+    <string name="glass_preset_import_button">가져오기</string>
+    <string name="glass_preset_import_ok">프리셋을 가져왔어요</string>
+    <string name="glass_preset_import_invalid">올바르지 않은 프리셋 코드예요</string>
+    <string name="glass_preset_import_full">프리셋 목록이 가득 찼어요</string>
+    <string name="glass_preset_paste">붙여넣기</string>
     <string name="glass_preset_default">기본</string>
     <string name="glass_preset_default_subtitle">Zenith 기본 글래스</string>
 

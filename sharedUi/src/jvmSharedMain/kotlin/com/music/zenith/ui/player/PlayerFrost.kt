@@ -47,6 +47,10 @@ interface PlayerFrost {
      * [frostSource]'s still under it blurred, under [fill].
      */
     fun Modifier.frostPanel(shape: Shape, fill: Color): Modifier
+
+    /** The platform's glass rim along this panel's edge; nothing where it has no glass. */
+    @Composable
+    fun Modifier.frostRim(shape: Shape): Modifier = this
 }
 
 /**

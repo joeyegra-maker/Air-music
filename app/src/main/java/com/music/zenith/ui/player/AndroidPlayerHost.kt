@@ -34,6 +34,7 @@ import com.music.zenith.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.zenith.ui.components.backdrop.backdrops.layerBackdrop
 import com.music.zenith.ui.components.backdrop.backdrops.rememberLayerBackdrop
 import com.music.zenith.ui.components.isGlassSupported
+import com.music.zenith.ui.components.liquidGlassRim
 import com.music.zenith.ui.components.menuBackdropFrost
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CoroutineScope
@@ -120,6 +121,16 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     override fun cachedCanvasOnDisk(song: Song): CanvasArtwork? = CanvasRepository.cachedOnDisk(song)
 
     override fun forgetCanvas(song: Song) = CanvasRepository.forget(song)
+
+    override fun loadCanvasTuning(): String? =
+        app.getSharedPreferences("canvas_tuning", Context.MODE_PRIVATE).getString("values", null)
+
+    override fun saveCanvasTuning(text: String) {
+        app.getSharedPreferences("canvas_tuning", Context.MODE_PRIVATE)
+            .edit()
+            .putString("values", text)
+            .apply()
+    }
 
     override suspend fun canvasFor(song: Song): CanvasArtwork? = CanvasRepository.canvasFor(song)
 
@@ -377,4 +388,8 @@ private class BackdropPlayerFrost(private val backdrop: LayerBackdrop) : PlayerF
     }
 
     override fun Modifier.frostPanel(shape: Shape, fill: Color): Modifier = menuBackdropFrost(backdrop, shape, fill)
+
+    @Composable
+    override fun Modifier.frostRim(shape: Shape): Modifier =
+        if (shape is androidx.compose.foundation.shape.CornerBasedShape) liquidGlassRim(shape) else this
 }

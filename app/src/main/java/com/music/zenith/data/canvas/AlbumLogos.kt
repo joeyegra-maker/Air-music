@@ -31,10 +31,14 @@ object AlbumLogoRepository {
 
     private const val TAG = "AlbumLogo"
     private const val CACHE_SIZE = 64
+    private const val MISS_TTL_MS = 3 * 60 * 1000L
 
     private val APP_KEY: String by lazy { com.music.zenith.ui.performance.FrameTuning.budget() }
 
-    private class Entry(val logo: AlbumLogo?)
+    private class Entry(val logo: AlbumLogo?, val at: Long = System.currentTimeMillis()) {
+        /** A found logo stays; an empty answer is only trusted for [MISS_TTL_MS]. */
+        fun fresh(): Boolean = logo != null || System.currentTimeMillis() - at < MISS_TTL_MS
+    }
 
     private val cache = object : LinkedHashMap<String, Entry>(CACHE_SIZE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>) =
@@ -44,21 +48,21 @@ object AlbumLogoRepository {
     fun cached(album: String, artist: String, baseUrl: String?): AlbumLogo? {
         if (baseUrl.isNullOrEmpty()) return null
         val key = cacheKey(album, artist, baseUrl) ?: return null
-        return synchronized(cache) { cache[key] }?.logo
+        return synchronized(cache) { cache[key] }?.takeIf { it.fresh() }?.logo
     }
 
     /** `true` once a lookup answered (even with nothing), so callers stop retrying. */
     fun settled(album: String, artist: String, baseUrl: String?): Boolean {
         if (baseUrl.isNullOrEmpty()) return false
         val key = cacheKey(album, artist, baseUrl) ?: return false
-        return synchronized(cache) { cache.containsKey(key) }
+        return synchronized(cache) { cache[key]?.fresh() == true }
     }
 
     /** The best logo for [album], or null. Never throws. */
     suspend fun logoFor(album: String, artist: String, baseUrl: String?): AlbumLogo? {
         if (baseUrl.isNullOrEmpty()) return null
         val key = cacheKey(album, artist, baseUrl) ?: return null
-        synchronized(cache) { cache[key] }?.let { return it.logo }
+        synchronized(cache) { cache[key] }?.takeIf { it.fresh() }?.let { return it.logo }
 
         val entry = withContext(Dispatchers.IO) {
             runCatching { lookup(album, artist, baseUrl) }

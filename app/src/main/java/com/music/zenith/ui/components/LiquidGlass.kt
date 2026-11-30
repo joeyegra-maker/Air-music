@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -46,6 +47,13 @@ import androidx.compose.ui.unit.dp
 
 /** Whether the liquid glass nav bar is turned on — see [AppSettings.liquidGlass]. */
 val LocalLiquidGlassEnabled = staticCompositionLocalOf { false }
+
+/**
+ * Whether the nav bar and mini player themselves are glass. Equals the Liquid Glass
+ * setting, while [LocalLiquidGlassEnabled] can also be on for every other surface
+ * ([AppSettings.glassOutsideNavBar]).
+ */
+val LocalNavBarGlass = staticCompositionLocalOf { false }
 
 /** The backdrop content (app UI) that a liquid glass surface samples from. */
 val LocalAppBackdrop = staticCompositionLocalOf<Backdrop> { error("No AppBackdrop provided") }
@@ -89,6 +97,40 @@ private const val SURFACE_OPACITY = 0.30f
  */
 internal val GLASS_EDGE_WIDTH = 0.5.dp
 internal val GLASS_EDGE_COLOR = Color.White.copy(alpha = 0.10f)
+
+/**
+ * Hairline untuk bar non-glass (navbar, mini player, pil atas).
+ * Di tema terang tepi putih tidak terlihat di atas halaman putih, jadi
+ * dipakai garis gelap tipis; di tema gelap tetap [GLASS_EDGE_COLOR].
+ */
+@Composable
+internal fun navEdgeColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
+        Color.Black.copy(alpha = 0.14f)
+    } else {
+        GLASS_EDGE_COLOR
+    }
+
+/**
+ * Bayangan lembut di bawah bar non-glass, hanya di tema terang, supaya bar
+ * terangkat dari halaman putih seperti Apple Music. Tema gelap: tanpa bayangan.
+ */
+@Composable
+internal fun Modifier.navLightShadow(
+    shape: androidx.compose.ui.graphics.Shape,
+    elevation: androidx.compose.ui.unit.Dp = 10.dp,
+): Modifier =
+    if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
+        shadow(
+            elevation = elevation,
+            shape = shape,
+            clip = false,
+            ambientColor = Color.Black.copy(alpha = 0.20f),
+            spotColor = Color.Black.copy(alpha = 0.28f),
+        )
+    } else {
+        this
+    }
 
 /**
  * Icon and label colour for content sitting on a glass surface.

@@ -255,6 +255,18 @@
     <string name="crash_cellular">Mobile data</string>
     <string name="crash_none">None</string>
     <string name="crash_other">Other</string>
+    <string name="crash_root_cause">Root cause</string>
+    <string name="crash_hint_oom">The Java heap ran out of memory (%1$s used of %2$s). The thread in the stack trace is only where the allocation failed, not necessarily the cause. Check what the main thread was doing and which threads are most numerous below, and say how long the app had been running.</string>
+    <string name="crash_main_thread">MAIN THREAD AT CRASH</string>
+    <string name="crash_memory">MEMORY</string>
+    <string name="crash_heap">Java heap</string>
+    <string name="crash_native_heap">Native heap</string>
+    <string name="crash_process_memory">Process memory</string>
+    <string name="crash_rss">Resident memory</string>
+    <string name="crash_threads">Thread count</string>
+    <string name="crash_top_threads">Most common threads</string>
+    <string name="crash_open_files">Open files</string>
+    <string name="crash_heap_fmt">%1$s of %2$s (%3$s)</string>
     <string name="app_language">App language</string>
     <string name="app_language_description">Choose the language used by Zenith.</string>
     <string name="english">English</string>
@@ -422,6 +434,8 @@
     <string name="reduce_dynamic_blur_subtitle">Swaps frosted glass for solid fills across the app</string>
     <string name="liquid_glass">Liquid Glass</string>
     <string name="liquid_glass_subtitle">Real refracting glass on the floating nav bar. Android 12+ only; uses more GPU.</string>
+    <string name="glass_outside_nav_bar">Glass Outside Nav Bar</string>
+    <string name="glass_outside_nav_bar_subtitle">Keep glass on every surface except the nav bar and mini player. Android 12+ only.</string>
     <string name="progressive_blur">Progressive Blur</string>
     <string name="frosted_glass">Lightweight Glass</string>
     <string name="glass_clarity">Glass clarity</string>
@@ -439,6 +453,15 @@
     <string name="glass_preset_save_current">Save current as preset</string>
     <string name="glass_preset_name">Preset name</string>
     <string name="glass_preset_delete_title">Delete preset</string>
+    <string name="glass_preset_share">Share preset</string>
+    <string name="glass_preset_copied">Preset code copied. Send it to anyone.</string>
+    <string name="glass_preset_import">Import preset from code</string>
+    <string name="glass_preset_import_hint">Paste preset code</string>
+    <string name="glass_preset_import_button">Import</string>
+    <string name="glass_preset_import_ok">Preset imported</string>
+    <string name="glass_preset_import_invalid">Invalid preset code</string>
+    <string name="glass_preset_import_full">Preset list is full</string>
+    <string name="glass_preset_paste">Paste</string>
     <string name="glass_preset_default">Default</string>
     <string name="glass_preset_default_subtitle">Zenith\'s default glass</string>
 

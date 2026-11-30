@@ -1958,7 +1958,11 @@ class PlaybackService : MediaLibraryService() {
             analysisFor = { item -> trackAnalyzer.analysisFor(item.mediaId) },
             requestAnalysis = { item, durationMs ->
                 item.localConfiguration?.uri?.let { uri ->
-                    trackAnalyzer.request(item.mediaId, uri, durationMs / 1000.0)
+                    val meta = item.mediaMetadata
+                    val label = listOfNotNull(meta.artist?.toString(), meta.title?.toString())
+                        .filter { it.isNotBlank() }
+                        .joinToString(" - ")
+                    trackAnalyzer.request(item.mediaId, uri, durationMs / 1000.0, label)
                 }
             },
             // "Incoming" and "outgoing" here are session roles, not players:
@@ -1991,6 +1995,7 @@ class PlaybackService : MediaLibraryService() {
             },
             analysisRunningFor = { item -> trackAnalyzer.isAnalysing(item.mediaId) },
             analysisNoteFor = { item -> trackAnalyzer.statusNote(item.mediaId) },
+            analysisSourceFor = { item -> trackAnalyzer.originOf(item.mediaId) },
             // The standby is still the spare when this runs — it only becomes
             // the session player at the handoff — so the incoming track is
             // levelled on its own sink before it renders a frame, and the

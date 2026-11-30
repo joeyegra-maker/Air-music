@@ -6,7 +6,14 @@ import android.view.View
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.activity.compose.BackHandler
+import android.graphics.Bitmap
+import android.graphics.Paint
 import android.graphics.RuntimeShader
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -148,6 +155,122 @@ half4 main(float2 fragCoord) {
     return half4(float4(min(rgb, float3(alpha)), alpha));
 }
 """
+
+internal actual val fluidMeshSupported: Boolean
+    get() = true
+
+internal actual fun softwareCopy(image: ImageBitmap): ImageBitmap {
+    val bitmap = image.asAndroidBitmap()
+    if (bitmap.config != Bitmap.Config.HARDWARE) return image
+    return bitmap.copy(Bitmap.Config.ARGB_8888, false)?.asImageBitmap() ?: image
+}
+
+private const val MESH_COLS = 24
+private const val MESH_ROWS = 24
+
+internal actual class FluidMeshWarp actual constructor() {
+    private val verts = FloatArray((MESH_COLS + 1) * (MESH_ROWS + 1) * 2)
+    private val colors = IntArray((MESH_COLS + 1) * (MESH_ROWS + 1))
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    actual fun draw(
+        scope: DrawScope,
+        image: ImageBitmap,
+        progress: Float,
+        direction: Float,
+        punch: Float,
+        seed: Float,
+    ) {
+        val w = scope.size.width
+        val h = scope.size.height
+        val bitmap = image.asAndroidBitmap()
+        if (w <= 0f || h <= 0f || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return
+        val scale = maxOf(w / bitmap.width, h / bitmap.height)
+        val dw = bitmap.width * scale
+        val dh = bitmap.height * scale
+        val ox = (w - dw) / 2f
+        val oy = (h - dh) / 2f
+        val aspect = w / h
+        val t = progress.coerceIn(0f, 1f)
+        val e = t * t * (3f - 2f * t)
+        val flow = seed + t * 1.4f
+        val threshold = -0.4f + 1.85f * t
+        var index = 0
+        for (row in 0..MESH_ROWS) {
+            val vy = oy + dh * row / MESH_ROWS
+            for (col in 0..MESH_COLS) {
+                val vx = ox + dw * col / MESH_COLS
+                val px = (vx / w - 0.5f) * aspect
+                val py = vy / h - 0.5f
+                val qx = meshFbm(px * 1.7f + flow, py * 1.7f - flow * 0.6f) - 0.5f
+                val qy = meshFbm(px * 1.7f - flow * 0.7f + 8.3f, py * 1.7f + flow + 8.3f) - 0.5f
+                val r = kotlin.math.sqrt(px * px + py * py)
+                val swirl = 1f - meshSmooth(0f, 0.8f, r)
+                // Titik di tepi ditahan supaya cover tidak membuka celah di pinggir.
+                val edge = minOf(minOf(col, MESH_COLS - col), minOf(row, MESH_ROWS - row))
+                val pin = (edge / 3f).coerceAtMost(1f)
+                val k = 0.075f * punch * e * pin * h
+                verts[index * 2] = vx - (qx * 2f - py * swirl * 0.35f) * k
+                verts[index * 2 + 1] = vy - (qy * 2f + px * swirl * 0.35f) * k
+                val n = meshFbm(px * 1.3f + seed * 1.7f + qx * 1.2f, py * 1.3f - seed + qy * 1.2f)
+                val f = 0.55f * n + 0.45f * meshSmooth(0f, 0.85f, r) + direction * px * 0.18f
+                val a = meshSmooth(threshold - 0.2f, threshold + 0.2f, f)
+                colors[index] = ((a * 255f + 0.5f).toInt().coerceIn(0, 255) shl 24) or 0x00FFFFFF
+                index++
+            }
+        }
+        scope.clipRect(0f, 0f, w, h) {
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawBitmapMesh(bitmap, MESH_COLS, MESH_ROWS, verts, 0, colors, 0, paint)
+            }
+        }
+    }
+}
+
+private fun meshFract(v: Float): Float = v - kotlin.math.floor(v)
+
+private fun meshSmooth(e0: Float, e1: Float, x: Float): Float {
+    val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun meshHash(x: Float, y: Float): Float {
+    var px = meshFract(x * 123.34f)
+    var py = meshFract(y * 456.21f)
+    val d = px * (px + 45.32f) + py * (py + 45.32f)
+    px += d
+    py += d
+    return meshFract(px * py)
+}
+
+private fun meshNoise(x: Float, y: Float): Float {
+    val ix = kotlin.math.floor(x)
+    val iy = kotlin.math.floor(y)
+    var fx = x - ix
+    var fy = y - iy
+    fx = fx * fx * (3f - 2f * fx)
+    fy = fy * fy * (3f - 2f * fy)
+    val a = meshHash(ix, iy)
+    val b = meshHash(ix + 1f, iy)
+    val c = meshHash(ix, iy + 1f)
+    val d = meshHash(ix + 1f, iy + 1f)
+    val top = a + (b - a) * fx
+    val bottom = c + (d - c) * fx
+    return top + (bottom - top) * fy
+}
+
+private fun meshFbm(x: Float, y: Float): Float {
+    var px = x
+    var py = y
+    var v = 0.5f * meshNoise(px, py)
+    px = px * 2.03f + 17.1f
+    py = py * 2.03f + 17.1f
+    v += 0.25f * meshNoise(px, py)
+    px = px * 2.03f + 17.1f
+    py = py * 2.03f + 17.1f
+    v += 0.125f * meshNoise(px, py)
+    return v / 0.875f
+}
 
 @Composable
 internal actual fun KeepScreenOn(enabled: Boolean) {

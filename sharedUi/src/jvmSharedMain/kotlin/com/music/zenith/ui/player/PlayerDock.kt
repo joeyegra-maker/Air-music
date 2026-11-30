@@ -204,6 +204,13 @@ class PlayerDock {
      */
     var panelColor by mutableStateOf(Color(0xFF151517))
 
+    /**
+     * Blur cover lagu yang sama dengan latar pemutar penuh. Digambar di bawah isi
+     * panel supaya saat isi player memudar (expand/minimize) yang tersisa adalah
+     * blur yang sama, bukan warna solid, lalu baru berganti ke kaca di dekat pill.
+     */
+    var panelBlur by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+
     /** From the panel's root, once placed: where its window starts on screen. */
     fun panelPlaced(coordinates: LayoutCoordinates) {
         windowOrigin = coordinates.localToScreen(Offset.Zero)

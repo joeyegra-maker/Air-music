@@ -985,7 +985,7 @@ internal fun Modifier.alertSurface(
             ),
         )
     }
-    return surface.touchGlow()
+    return surface.liquidGlassRim(shape).touchGlow()
 }
 
 /**

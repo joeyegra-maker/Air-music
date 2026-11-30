@@ -130,6 +130,7 @@ private fun SongInfoDialogContent(song: Song, onDismiss: () -> Unit) {
                 .jellyPopIn(animateIn = false)
                 .clip(RoundedCornerShape(ALERT_CORNER))
                 .alertGlass(RoundedCornerShape(ALERT_CORNER))
+                .liquidGlassRim(RoundedCornerShape(ALERT_CORNER))
                 .touchGlow()
                 // Credits and values arrive after the card is up; it eases to its new
                 // height instead of jumping.

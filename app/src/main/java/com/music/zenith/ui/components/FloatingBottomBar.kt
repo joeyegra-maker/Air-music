@@ -260,6 +260,7 @@ fun FloatingBottomBar(
             .padding(horizontal = NAV_BAR_GUTTER)
             .padding(bottom = NAV_BAR_LIFT)
             .fillMaxWidth()
+            .then(if (useGlass) Modifier else Modifier.navLightShadow(pillShape))
             .clip(pillShape)
             .then(
                 if (reduceDynamicBlur) {
@@ -273,7 +274,7 @@ fun FloatingBottomBar(
                     )
                 },
             )
-            .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, pillShape)
+            .border(GLASS_EDGE_WIDTH, if (useGlass) GLASS_EDGE_COLOR else navEdgeColor(), pillShape)
             .padding(horizontal = PILL_INSET, vertical = PILL_INSET),
     ) {
         if (tabWidthPx > 0f) {
@@ -350,14 +351,14 @@ fun FloatingBottomBar(
             // color instead and picks pure black or white, same as the tint
             // Echo's floating nav bar uses for its own liquid glass.
             val glassTint = glassContentColor()
-            val adaptiveTint = if (useGlass) glassTint else null
+            val adaptiveTint = glassTint
             tabs.forEachIndexed { index, tab ->
                 BottomBarItem(
                     tab = tab,
                     selected = index == selectedIndex,
                     glassSpec = glassSpec,
                     selectedTint = MaterialTheme.colorScheme.primary,
-                    unselectedTint = adaptiveTint?.copy(alpha = 0.65f),
+                    unselectedTint = adaptiveTint.copy(alpha = 0.88f),
                     onClick = { onTabSelected(index) },
                     modifier = Modifier.weight(1f),
                 )
@@ -371,27 +372,33 @@ fun FloatingBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        // Offscreen supaya mask DstIn di bawah hanya memotong
+                        // lapisan ikon aktif ini, bukan seluruh bar.
+                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                    }
                     .drawWithContent {
+                        drawContent()
+                        // Geometri identik dengan kotak indikator di atas:
+                        // pil selebar tab setinggi baris, radius min(w, h) / 2,
+                        // lalu di-scale dari titik tengahnya (sudut jadi elips).
                         val sx = 1f + lag * STRETCH
                         val sy = 1f - lag * STRETCH * SQUASH
                         val w = tabWidthPx * sx
                         val h = size.height * sy
                         val l = animatedPillOffset + tabWidthPx / 2f - w / 2f
                         val t = (size.height - h) / 2f
-                        val maskPath = androidx.compose.ui.graphics.Path().apply {
-                            addRoundRect(
-                                androidx.compose.ui.geometry.RoundRect(
-                                    left = l,
-                                    top = t,
-                                    right = l + w,
-                                    bottom = t + h,
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f),
-                                ),
-                            )
-                        }
-                        clipPath(maskPath) {
-                            this@drawWithContent.drawContent()
-                        }
+                        val baseRadius = minOf(tabWidthPx, size.height) / 2f
+                        drawRoundRect(
+                            color = Color.Black,
+                            topLeft = androidx.compose.ui.geometry.Offset(l, t),
+                            size = androidx.compose.ui.geometry.Size(w, h),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                                baseRadius * sx,
+                                baseRadius * sy,
+                            ),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                        )
                     },
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,

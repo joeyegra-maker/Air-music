@@ -49,6 +49,16 @@ val signatureApiKey: String = (
         ?: System.getenv("SIGNATURE_API_KEY")
         ?: ""
     ).trim()
+val analysisApiUrl: String = (
+    localProps.getProperty("ANALYSIS_API_URL")
+        ?: System.getenv("ANALYSIS_API_URL")
+        ?: ""
+    ).trim()
+val analysisApiKey: String = (
+    localProps.getProperty("ANALYSIS_API_KEY")
+        ?: System.getenv("ANALYSIS_API_KEY")
+        ?: ""
+    ).trim()
 
 // The key never reaches BuildConfig as one readable string: it is XOR-masked
 // and cut into three hex pieces. FrameTuning.budget() reverses it at runtime.
@@ -165,6 +175,8 @@ android {
         buildConfigField("String", "FRAME_B", "\"${signatureKeyParts[1]}\"")
         buildConfigField("String", "FRAME_C", "\"${signatureKeyParts[2]}\"")
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"Zenith-\"")
+        buildConfigField("String", "ANALYSIS_API_URL", "\"${analysisApiUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("String", "ANALYSIS_API_KEY", "\"${analysisApiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "UPDATE_REPO", "\"${updateRepo.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 
@@ -409,6 +421,8 @@ dependencies {
     // Title logos are PNG, but artist signatures are usually SVG — without
     // this Coil can't decode them (see ArtistSignatureRepository).
     implementation("io.coil-kt.coil3:coil-svg:3.0.4")
+    // Animated GIF album logos (AnimatedImageDecoder on API 28+, GifDecoder below).
+    implementation("io.coil-kt.coil3:coil-gif:3.0.4")
     // SF Symbols as Compose vectors, for the iOS-style settings and menus (as Convx uses).
     // Without its own dependencies: it asks for Compose 1.12, which needs a newer Android
     // Gradle plugin than this build, and the plain ImageVectors used here need nothing

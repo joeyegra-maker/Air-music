@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { getMaintenance, setMaintenance } = require("./_maintenance");
 
 const PROJECT_ID = "zenith-canvas-17133";
 const FS = "https://firestore.googleapis.com/v1/projects/" + PROJECT_ID + "/databases/(default)/documents";
@@ -92,7 +93,58 @@ async function handleStart(msg) {
     await reply("Login code is invalid or expired.");
     return;
   }
-  const name = String(msg.from.first_name || msg.from.username || "user").slice(0, 60);
+  await tg("sendMessage", {
+    chat_id: msg.chat.id,
+    text: "Login request for the Zenith Canvas website.\nCode: " + code.slice(-4).toUpperCase() + "\n\nOnly confirm if YOU just tapped Sign in and the same code is shown on the website. If someone else sent you this link, press Cancel: confirming would sign THEM in as you.",
+    reply_markup: { inline_keyboard: [[{ text: "Confirm login", callback_data: "lg:" + code }, { text: "Cancel", callback_data: "lx:" + code }]] }
+  });
+}
+
+async function handleLogin(cb) {
+  const answer = (text) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: false });
+  const m = /^(lg|lx):([A-Za-z0-9_-]{8,40})$/.exec(String(cb.data || ""));
+  const msg = cb.message;
+  if (!m || !msg || !msg.chat || msg.chat.type !== "private" || String(msg.chat.id) !== String(cb.from.id)) {
+    await answer("Invalid action.");
+    return;
+  }
+  const finish = (text) => tg("editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, text, reply_markup: { inline_keyboard: [] } });
+  const code = m[2];
+  const token = await googleToken();
+  const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+  if (m[1] === "lx") {
+    await fetch(FS + "/logins/" + code, { method: "DELETE", headers, signal: AbortSignal.timeout(8000) });
+    await answer("Cancelled.");
+    await finish("Login cancelled.");
+    return;
+  }
+  const member = await tg("getChatMember", { chat_id: process.env.TELEGRAM_CHAT_ID, user_id: cb.from.id });
+  if (!member.ok) {
+    await answer("Failed to verify account.");
+    return;
+  }
+  const status = member.result.status;
+  const isMember = status === "creator" || status === "administrator" || status === "member" ||
+    (status === "restricted" && member.result.is_member === true);
+  if (!isMember) {
+    await answer("You are not a member of the Zenith group.");
+    return;
+  }
+  const found = await fetch(FS + "/logins/" + code, { headers, signal: AbortSignal.timeout(8000) });
+  if (!found.ok) {
+    await answer("Login code is invalid or expired.");
+    await finish("Login code is invalid or expired.");
+    return;
+  }
+  const doc = await found.json();
+  const f = doc.fields || {};
+  const created = f.createdAt && f.createdAt.timestampValue ? Date.parse(f.createdAt.timestampValue) : 0;
+  if (!f.status || f.status.stringValue !== "pending" || !(Date.now() - created < 5 * 60 * 1000)) {
+    await answer("Login code is invalid or expired.");
+    await finish("Login code is invalid or expired.");
+    return;
+  }
+  const name = String(cb.from.first_name || cb.from.username || "user").slice(0, 60);
   const patch = await fetch(
     FS + "/logins/" + code + "?updateMask.fieldPaths=status&updateMask.fieldPaths=uid&updateMask.fieldPaths=name&currentDocument.exists=true",
     {
@@ -101,7 +153,7 @@ async function handleStart(msg) {
       body: JSON.stringify({
         fields: {
           status: { stringValue: "done" },
-          uid: { stringValue: String(msg.from.id) },
+          uid: { stringValue: String(cb.from.id) },
           name: { stringValue: name }
         }
       }),
@@ -109,12 +161,13 @@ async function handleStart(msg) {
     }
   );
   if (!patch.ok) throw new Error("firestore patch " + patch.status);
-  await reply("Login successful. Return to the Zenith Canvas page.");
+  await answer("Login confirmed.");
+  await finish("Login successful. Return to the Zenith Canvas page.");
 }
 
 async function handle(cb) {
   const answer = (text) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: false });
-  const m = /^(ok|no):([A-Za-z0-9]{10,40})$/.exec(String(cb.data || ""));
+  const m = /^(ok|no)(a?):([A-Za-z0-9]{10,40})$/.exec(String(cb.data || ""));
   const msg = cb.message;
   if (!m || !msg || String(msg.chat.id) !== String(process.env.TELEGRAM_CHAT_ID)) {
     await answer("Invalid action.");
@@ -133,10 +186,11 @@ async function handle(cb) {
     return;
   }
   const approve = m[1] === "ok";
-  const id = m[2];
+  const id = m[3];
+  const coll = m[2] ? "artworks" : "canvases";
   const token = await googleToken();
   const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
-  const found = await fetch(FS + "/canvases/" + id, { headers, signal: AbortSignal.timeout(8000) });
+  const found = await fetch(FS + "/" + coll + "/" + id, { headers, signal: AbortSignal.timeout(8000) });
   if (found.status === 404) {
     await answer("Canvas not found.");
     return;
@@ -157,7 +211,7 @@ async function handle(cb) {
     return;
   }
   const patch = await fetch(
-    FS + "/canvases/" + id + "?updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedBy&currentDocument.exists=true",
+    FS + "/" + coll + "/" + id + "?updateMask.fieldPaths=status&updateMask.fieldPaths=reviewedBy&currentDocument.exists=true",
     {
       method: "PATCH",
       headers,
@@ -171,8 +225,73 @@ async function handle(cb) {
     }
   );
   if (!patch.ok) throw new Error("firestore patch " + patch.status);
+  if (coll === "artworks") {
+    await fetch(FS + "/meta/artworks?updateMask.fieldPaths=v", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ fields: { v: { stringValue: String(Date.now()) } } }),
+      signal: AbortSignal.timeout(8000)
+    }).catch(() => {});
+  }
   await answer(approve ? "Canvas approved." : "Canvas rejected.");
   await edit((approve ? "\u2705 Approved by " : "\u274C Rejected by ") + by);
+}
+
+async function isChatAdmin(userId) {
+  const member = await tg("getChatMember", { chat_id: process.env.TELEGRAM_CHAT_ID, user_id: userId });
+  if (!member.ok) return false;
+  const status = member.result.status;
+  return status === "creator" || status === "administrator";
+}
+
+function displayName(from) {
+  return [from.first_name, from.username ? "@" + from.username : ""].filter(Boolean).join(" ");
+}
+
+function maintenancePanel(state) {
+  const text = (state.on
+    ? "\uD83D\uDEE0 Zenith Canvas server: STOPPED\nVisitors only see the maintenance page. Admins can still use the website."
+    : "\uD83D\uDEE0 Zenith Canvas server: RUNNING\nVisitors can use the website normally.") +
+    (state.by ? "\n\nLast change: " + state.by : "");
+  const button = state.on
+    ? { text: "\u2705 Start server", callback_data: "mt:off" }
+    : { text: "\u26D4 Stop server", callback_data: "mt:on" };
+  return { text, reply_markup: { inline_keyboard: [[button]] } };
+}
+
+async function handleMaintenanceCommand(msg) {
+  const m = /^\/maintenance(?:@\w+)?(?:\s+(on|off))?(?:\s+([\s\S]{1,200}))?$/i.exec(String(msg.text || "").trim());
+  if (!m || !msg.from || !msg.chat) return;
+  if (!(await isChatAdmin(msg.from.id))) {
+    await tg("sendMessage", Object.assign({ chat_id: msg.chat.id, text: "Only group admins can use this command." }, msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}));
+    return;
+  }
+  try {
+    const state = m[1]
+      ? await setMaintenance(m[1].toLowerCase() === "on", m[2] || "", displayName(msg.from))
+      : await getMaintenance(true);
+    await tg("sendMessage", Object.assign({ chat_id: msg.chat.id }, msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}, maintenancePanel(state)));
+  } catch (error) {
+    await tg("sendMessage", Object.assign({ chat_id: msg.chat.id, text: "Failed to update server status." }, msg.message_thread_id ? { message_thread_id: msg.message_thread_id } : {}));
+  }
+}
+
+async function handleMaintenance(cb) {
+  const answer = (text) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: false });
+  const m = /^mt:(on|off)$/.exec(String(cb.data || ""));
+  const msg = cb.message;
+  if (!m || !msg) {
+    await answer("Invalid action.");
+    return;
+  }
+  if (!(await isChatAdmin(cb.from.id))) {
+    await answer("Only group admins can do this.");
+    return;
+  }
+  const on = m[1] === "on";
+  const state = await setMaintenance(on, "", displayName(cb.from));
+  await answer(on ? "Server stopped." : "Server started.");
+  await tg("editMessageText", Object.assign({ chat_id: msg.chat.id, message_id: msg.message_id }, maintenancePanel(state)));
 }
 
 module.exports = async (req, res) => {
@@ -194,12 +313,16 @@ module.exports = async (req, res) => {
   if (message) {
     try {
       await handleStart(message);
+      await handleMaintenanceCommand(message);
     } catch (error) {}
   }
   const cb = req.body && typeof req.body === "object" ? req.body.callback_query : null;
   if (cb) {
     try {
-      await handle(cb);
+      const data = String(cb.data || "");
+      if (/^mt:(on|off)$/.test(data)) await handleMaintenance(cb);
+      else if (/^l[gx]:/.test(data)) await handleLogin(cb);
+      else await handle(cb);
     } catch (error) {
       try {
         await tg("answerCallbackQuery", { callback_query_id: cb.id, text: "A server error occurred." });

@@ -110,6 +110,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -153,6 +154,19 @@ val LocalTabPillCoverage = compositionLocalOf<() -> Float> { { Float.NaN } }
  * [Offset.Unspecified] where no pill is involved (the inline bar).
  */
 val LocalTabPillGeometry = compositionLocalOf<() -> Offset> { { Offset.Unspecified } }
+
+/**
+ * Bentuk pil indikator yang sebenarnya, dalam koordinat Row tab: pusat, lebar dan
+ * tinggi hidup (termasuk stretch/squash dan lift). Dipakai ikon/label tab untuk
+ * men-mask warna aktif persis mengikuti pil, bukan potongan persegi vertikal.
+ * [rowCoordinates] adalah koordinat Row itu, untuk konversi ke koordinat pemakai.
+ */
+class TabPillMask {
+    var rowCoordinates: androidx.compose.ui.layout.LayoutCoordinates? by mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null)
+    var rect: () -> androidx.compose.ui.geometry.Rect by mutableStateOf<() -> androidx.compose.ui.geometry.Rect>({ androidx.compose.ui.geometry.Rect.Zero })
+}
+
+val LocalTabPillMask = compositionLocalOf<TabPillMask?> { null }
 
 private val DefaultTabBarContentModifier: @Composable () -> Modifier = { Modifier }
 
@@ -330,28 +344,41 @@ fun FloatingTabBar(
     // Bentuk yang ditampilkan menyusul scrollConnection: mini player ditarik dulu,
     // baru saat dilepas bentuknya berganti dan memantul masuk ke pil tengah.
     var shownInline by remember { mutableStateOf(scrollConnection.isInline) }
-    LaunchedEffect(scrollConnection.isInline) {
-        val target = scrollConnection.isInline
-        if (target == shownInline) {
-            // Berbalik sebelum sempat dilepas: karet kembali diam, tidak tertahan tegang.
+    // Satu perubahan bentuk diselesaikan penuh sebelum yang berikutnya diproses.
+    // Dulu efek ini di-key ke isInline, jadi scroll bolak-balik membatalkannya di
+    // tengah transisi shared element dan mini player tertinggal di ukuran/posisi
+    // expanded. snapshotFlow menggabungkan perubahan di tengah jalan jadi nilai terakhir.
+    LaunchedEffect(scrollConnection) {
+        val loopScope = this
+        androidx.compose.runtime.snapshotFlow { scrollConnection.isInline }.collect { target ->
+            if (target == shownInline) {
+                // Berbalik sebelum sempat dilepas: karet kembali diam, tidak tertahan tegang.
+                pull.animateTo(
+                    0f,
+                    androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 300f),
+                )
+                return@collect
+            }
+            // Mengecil: player penuh ditarik ke atas. Membesar: pil ditarik ke bawah.
+            val amplitude = if (target) 1f else -0.7f
             pull.animateTo(
-                0f,
-                androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 300f),
+                amplitude,
+                androidx.compose.animation.core.tween(190, easing = FastOutSlowInEasing),
             )
-            return@LaunchedEffect
+            // Dilepas: berganti bentuk, lalu memantul lewat titik awal dan mengendap.
+            shownInline = target
+            // Pegas balik jalan sendiri; perubahan berikutnya boleh menimpanya.
+            loopScope.launch {
+                pull.animateTo(
+                    0f,
+                    androidx.compose.animation.core.spring(dampingRatio = 0.42f, stiffness = 210f),
+                )
+            }
+            // Beri waktu transisi shared element (pegas LiquidBounds + SizeTransform,
+            // sekitar 0,6-0,7 detik sampai selisih < 1px) mengendap sebelum bentuk
+            // berikutnya boleh berganti, supaya tidak terpotong di tengah jalan.
+            delay(900L)
         }
-        // Mengecil: player penuh ditarik ke atas. Membesar: pil ditarik ke bawah.
-        val amplitude = if (target) 1f else -0.7f
-        pull.animateTo(
-            amplitude,
-            androidx.compose.animation.core.tween(190, easing = FastOutSlowInEasing),
-        )
-        // Dilepas: berganti bentuk, lalu memantul lewat titik awal dan mengendap.
-        shownInline = target
-        pull.animateTo(
-            0f,
-            androidx.compose.animation.core.spring(dampingRatio = 0.42f, stiffness = 210f),
-        )
     }
 
     // Hanya accessory (mini player) yang tertarik; tab dan Search tetap diam.
@@ -702,6 +729,17 @@ private fun SharedTransitionScope.InlineBar(
                     .chromePushSide(chromeProgress, -startSign, chromeSidePush)
                     .jellyPushSide(jellyPush, -startSign, sizes.inlineComponentSpacing)
                     .neighbourPull(neighbourPull, -startSign)
+                    // A circle split off the last tab has no twin in the expanded bar,
+                    // so it is not a shared element and would stay under the mini
+                    // player, which is lifted into the overlay. Lift it there too,
+                    // above the accessory, as the matched Search circle is.
+                    .then(
+                        if (scope.standaloneTab == null) {
+                            Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 1f)
+                        } else {
+                            Modifier
+                        },
+                    )
             )
         }
     }
@@ -817,7 +855,7 @@ private fun SharedTransitionScope.StandaloneTabBody(
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val glassPill = isGlassSupported() && !reduceDynamicBlur &&
-        com.music.zenith.ui.components.LocalLiquidGlassEnabled.current
+        com.music.zenith.ui.components.LocalNavBarGlass.current
     val coroutineScope = rememberCoroutineScope()
     // Slower and softer than the tab pill: a Search tap lifts, holds and settles
     // over a longer, rounder spring rather than a quick pop.
@@ -1095,7 +1133,7 @@ private fun SharedTransitionScope.ExpandedTabs(
     // The lens samples the recorded page, and "reduce dynamic blur" stops that
     // recording. There the flat pill carries the whole motion on its own.
     val glassPill = isGlassSupported() && !reduceDynamicBlur &&
-        com.music.zenith.ui.components.LocalLiquidGlassEnabled.current
+        com.music.zenith.ui.components.LocalNavBarGlass.current
     val barGlass = rememberLayerBackdrop()
     val tabRow = rememberLayerBackdrop()
 
@@ -1154,6 +1192,28 @@ private fun SharedTransitionScope.ExpandedTabs(
     // Geser tepi depan lensa saat ditarik melewati ujung, searah tarikan (dibalik untuk RTL).
     val overShiftPx: () -> Float = {
         (if (isRtl) -1f else 1f) * pill.over * (tabWidthPx * 0.3f + tabStepPx * 0.1f)
+    }
+    // Bentuk pil yang sedang tergambar (flat atau lensa glass), dalam koordinat Row.
+    val pillMask = remember { TabPillMask() }
+    pillMask.rect = {
+        if (currentSelectedTabIndex < 0 || tabWidthPx <= 0f) {
+            androidx.compose.ui.geometry.Rect.Zero
+        } else {
+            val glassShown = glassPill && !pill.isFlat
+            val s = if (glassShown) {
+                pill.liveSize(restSize, liftedSize)
+            } else {
+                pill.flatSize(restSize, liftedSize)
+            }
+            val base = pillCenterInRow(pill.position)
+            val c = if (glassShown) Offset(base.x + overShiftPx(), base.y) else base
+            androidx.compose.ui.geometry.Rect(
+                c.x - s.width / 2f,
+                c.y - s.height / 2f,
+                c.x + s.width / 2f,
+                c.y + s.height / 2f,
+            )
+        }
     }
 
     LaunchedEffect(selectedTabIndex) {
@@ -1224,6 +1284,7 @@ private fun SharedTransitionScope.ExpandedTabs(
                         .animateContentSize()
                         .fillMaxWidth()
                         .onSizeChanged { rowSize = it }
+                        .onGloballyPositioned { pillMask.rowCoordinates = it }
                         .layerBackdrop(tabRow)
                         // A press lifts the pill the moment the finger lands, as a drag does,
                         // and letting go sets it back down. Watched on the Initial pass and
@@ -1395,6 +1456,7 @@ private fun SharedTransitionScope.ExpandedTabs(
                                     CompositionLocalProvider(
                                         LocalTabPillCoverage provides tabCoverage,
                                         LocalTabPillGeometry provides tabPillGeometry,
+                                        LocalTabPillMask provides pillMask,
                                     ) {
                                         tab.icon()
                                     }
@@ -1410,6 +1472,7 @@ private fun SharedTransitionScope.ExpandedTabs(
                                     CompositionLocalProvider(
                                         LocalTabPillCoverage provides tabCoverage,
                                         LocalTabPillGeometry provides tabPillGeometry,
+                                        LocalTabPillMask provides pillMask,
                                     ) {
                                         tab.title()
                                     }

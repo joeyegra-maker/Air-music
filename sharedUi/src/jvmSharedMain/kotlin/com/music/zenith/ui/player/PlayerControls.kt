@@ -498,8 +498,8 @@ internal fun SleeveNerdStats(song: Song, modifier: Modifier = Modifier) {
                 text = stats,
                 style = nerdStyle,
                 color = Color.White.copy(alpha = 0.65f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = Int.MAX_VALUE,
+                overflow = TextOverflow.Visible,
                 textAlign = TextAlign.Center,
             )
         }
@@ -533,10 +533,11 @@ internal fun SleeveNerdStats(song: Song, modifier: Modifier = Modifier) {
                 // the audio, this one describes the app, and the ranking
                 // should show.
                 color = Color.White.copy(alpha = 0.5f),
-                // The detailed line runs long on a phone: a second line rather
-                // than an ellipsis through the part that says what the mix is.
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                // The detailed line runs long on a phone: it wraps onto as many
+                // lines as it needs, so nothing (including the analysis source)
+                // is ever cut off with an ellipsis.
+                maxLines = Int.MAX_VALUE,
+                overflow = TextOverflow.Visible,
                 textAlign = TextAlign.Center,
             )
         }

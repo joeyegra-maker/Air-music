@@ -700,6 +700,21 @@ object ListeningStats {
                     .map { RankedEntry(it.name, it.sub, it.art, it.id, it.ms, it.plays) }
             }
 
+            // One album can be filed under several ids (different sources), which
+            // would repeat it on the chart and crash the list on a duplicate key.
+            val mergedAlbums = rankedAlbums
+                .groupBy { (it.title + "|" + it.subtitle.orEmpty()).lowercase(Locale.ROOT) }
+                .values
+                .map { same ->
+                    same.first().copy(
+                        artworkUrl = same.firstNotNullOfOrNull { it.artworkUrl },
+                        browseId = same.firstNotNullOfOrNull { it.browseId },
+                        ms = same.sumOf { it.ms },
+                        plays = same.sumOf { it.plays },
+                    )
+                }
+                .sortedWith(compareByDescending<RankedEntry> { it.ms }.thenByDescending { it.plays })
+
             // Genres are derived rather than stored — see [ArtistFacts]. An
             // artist with no tag yet simply doesn't vote, which is why this can
             // be an empty list on a page whose other charts are full.
@@ -742,14 +757,14 @@ object ListeningStats {
                 totalPlays = rankedSongs.sumOf { it.plays },
                 songs = rankedSongs,
                 artists = rankedArtists,
-                albums = rankedAlbums,
+                albums = mergedAlbums,
                 genres = rankedGenres,
                 hourOfDay = hours.toList(),
                 busiestDay = busiest?.key,
                 busiestDayMs = busiest?.value ?: 0L,
                 distinctSongs = rankedSongs.size,
                 distinctArtists = rankedArtists.size,
-                distinctAlbums = rankedAlbums.size,
+                distinctAlbums = mergedAlbums.size,
                 since = earliest,
                 anchor = today,
             )

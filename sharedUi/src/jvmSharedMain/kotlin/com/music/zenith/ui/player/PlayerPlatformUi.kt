@@ -1,6 +1,7 @@
 package com.music.zenith.ui.player
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 
@@ -34,6 +35,28 @@ internal expect class FluidArtworkShader() {
         width: Float,
         height: Float,
     ): RenderEffect?
+}
+
+/** Whether the mesh-warp version of the fluid cover morph (no shader) can run here. */
+internal expect val fluidMeshSupported: Boolean
+
+/** A copy of [image] a canvas can warp: a hardware bitmap can't be drawn as a mesh. */
+internal expect fun softwareCopy(image: ImageBitmap): ImageBitmap
+
+/**
+ * The fluid cover morph without a shader, for phones below Android 13: the old
+ * cover is drawn as a warped grid whose points move and fade with the same
+ * noise the shader uses.
+ */
+internal expect class FluidMeshWarp() {
+    fun draw(
+        scope: DrawScope,
+        image: ImageBitmap,
+        progress: Float,
+        direction: Float,
+        punch: Float,
+        seed: Float,
+    )
 }
 
 /** Holds off the display's idle timeout for as long as [enabled]. */

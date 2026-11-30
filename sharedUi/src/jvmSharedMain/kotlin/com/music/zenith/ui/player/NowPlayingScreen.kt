@@ -296,6 +296,12 @@ private val ART_BOX_TOP_PAD = 8.dp
  * the (transparent) bar instead.
  */
 private val NAV_BAR_LAYOUT_CAP = 24.dp
+/** Window height the control deck's position was tuned on; shorter or equal screens are untouched. */
+private val TALL_SCREEN_BASE_HEIGHT = 780.dp
+/** Share of the extra height above the reference that goes under the controls. */
+private const val TALL_SCREEN_LIFT_FRACTION = 0.15f
+/** Upper limit of that lift, so tablets don't push the controls up too far. */
+private val TALL_SCREEN_MAX_LIFT = 32.dp
 /**
  * Share of the motion-artwork banner's height given over to its dissolve.
  *
@@ -1793,14 +1799,22 @@ fun NowPlayingScreen(
     SideEffect { CanvasFadeTuning.fullBleed.value = fullBleedArt }
     // Canvas Zenith punya set setelan fade dan kontrol sendiri.
     SideEffect {
-        CanvasFadeTuning.selectScope(
-            canvas?.source == CanvasSource.ZENITH || canvas?.source == CanvasSource.VIVI,
+        CanvasFadeTuning.selectCanvas(
+            key = when (canvas?.source) {
+                null -> "STATIC"
+                CanvasSource.ZENITH, CanvasSource.VIVI -> "ZENITH"
+                CanvasSource.APPLE -> "APPLE"
+                else -> "OTHER"
+            },
+            zenithOn = canvas?.source == CanvasSource.ZENITH || canvas?.source == CanvasSource.VIVI,
         )
     }
+    SideEffect { CanvasFadeTuning.appleClip.value = canvas?.source == CanvasSource.APPLE }
     SideEffect {
         CanvasFadeTuning.sourceLabel.value = canvas?.let {
             "${it.source.name} · ${it.url.substringAfter("://").substringBefore('/')}"
         } ?: "tidak ada klip"
+        CanvasFadeTuning.sourceDetail.value = canvas?.let(CanvasFadeTuning::describeClip) ?: ""
     }
     // Full-bleed is a phone idiom. What the width has to rule out is a player
     // running a foot wider than the column of controls under it — edge to edge
@@ -2424,6 +2438,15 @@ fun NowPlayingScreen(
     // Blur yang sedang tampil, dibaca ArtworkDissolve saat cover berganti sebagai
     // blur lama yang harus dilebur keluar bersama cover lamanya.
     SideEffect { dissolve.shownBlur = fullArtworkBlurImage }
+    // Blur yang sama dipinjamkan ke panel pemutar, supaya ia tetap ada di bawah isi
+    // player yang memudar saat expand/minimize. Mesh legacy punya tampilannya sendiri.
+    val blurDock = LocalPlayerDock.current
+    if (blurDock != null) {
+        SideEffect { blurDock.panelBlur = if (legacyMesh) null else fullArtworkBlurImage }
+        DisposableEffect(blurDock) {
+            onDispose { blurDock.panelBlur = null }
+        }
+    }
 
     // Docking into the mini player — see [PlayerDock]. Both shapes of the
     // player take part: the portrait sleeve morphs into the cover (see the
@@ -3858,7 +3881,14 @@ fun NowPlayingScreen(
                         .padding(
                             bottom = WindowInsets.navigationBars.asPaddingValues()
                                 .calculateBottomPadding()
-                                .coerceAtMost(NAV_BAR_LAYOUT_CAP),
+                                .coerceAtMost(NAV_BAR_LAYOUT_CAP) +
+                                // Screens taller than the reference lift the controls a little.
+                                with(androidx.compose.ui.platform.LocalDensity.current) {
+                                    val height = androidx.compose.ui.platform.LocalWindowInfo.current
+                                        .containerSize.height.toDp()
+                                    ((height - TALL_SCREEN_BASE_HEIGHT) * TALL_SCREEN_LIFT_FRACTION)
+                                        .coerceIn(0.dp, TALL_SCREEN_MAX_LIFT)
+                                },
                         )
                         // Observe unclaimed taps across the whole Canvas. Buttons and
                         // the compact metadata row consume their own taps first; empty
@@ -5160,6 +5190,18 @@ fun NowPlayingScreen(
                                             } else {
                                                 drawCropped(grabbed)
                                             }
+                                            return@drawWithContent
+                                        }
+                                        val meshSource = dissolve.meshBitmap
+                                        if (dissolve.meshReady && meshSource != null) {
+                                            dissolve.meshWarp.draw(
+                                                this,
+                                                meshSource,
+                                                dissolve.progress,
+                                                dissolve.direction,
+                                                dissolve.punch,
+                                                dissolve.seed,
+                                            )
                                             return@drawWithContent
                                         }
                                         drawContent()

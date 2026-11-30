@@ -399,7 +399,9 @@ internal fun FlatSelectionPill(
     val shape = remember { RoundedCornerShape(percent = 50) }
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val ind by AppSettings.glassIndicator.collectAsStateWithLifecycle()
-    if (reduceDynamicBlur || !isGlassSupported()) {
+    if (reduceDynamicBlur || !isGlassSupported() ||
+        !com.music.zenith.ui.components.LocalNavBarGlass.current
+    ) {
         Box(modifier.background(color, shape))
         return
     }

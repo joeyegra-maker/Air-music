@@ -92,6 +92,8 @@ jobs:
           CANVAS_SECRET: ${{ secrets.CANVAS_SECRET }}
           DEBUG_SECRET: ${{ secrets.DEBUG_SECRET }}
           SIGNATURE_API_KEY: ${{ secrets.SIGNATURE_API_KEY }}
+          ANALYSIS_API_URL: ${{ secrets.ANALYSIS_API_URL }}
+          ANALYSIS_API_KEY: ${{ secrets.ANALYSIS_API_KEY }}
         run: |
           set -o pipefail
           chmod +x gradlew

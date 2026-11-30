@@ -960,6 +960,12 @@ object AppSettings {
     val liquidGlass = MutableStateFlow(false)
 
     /**
+     * Saat [liquidGlass] mati: efek kaca tetap dipakai di semua UI kecuali nav bar
+     * dan mini player, yang tetap memakai material non-glass.
+     */
+    val glassOutsideNavBar = MutableStateFlow(false)
+
+    /**
      * Menurunkan Liquid Glass menjadi frosted glass: tetap blur + tint + rim,
      * tetapi tanpa lensa refraksi, chromatic aberration, dan shadow. Jauh lebih
      * ringan di HP spek rendah. Hanya berlaku saat [liquidGlass] aktif.
@@ -1705,6 +1711,7 @@ object AppSettings {
         libraryLayout.value = HomeLayout.decode(prefs.getString(KEY_LIBRARY_LAYOUT, null))
         reduceDynamicBlur.value = prefs.getBoolean(KEY_REDUCE_BLUR, false)
         liquidGlass.value = prefs.getBoolean(KEY_LIQUID_GLASS, false)
+        glassOutsideNavBar.value = prefs.getBoolean(KEY_GLASS_OUTSIDE_NAV_BAR, false)
         frostedGlass.value = prefs.getBoolean(KEY_FROSTED_GLASS, false)
         val glassDefault = GlassPreset.DEFAULT
         glassClarity.value = GlassClarity(
@@ -2408,6 +2415,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_LIQUID_GLASS, value).apply()
     }
 
+    fun setGlassOutsideNavBar(value: Boolean) {
+        glassOutsideNavBar.value = value
+        prefs.edit().putBoolean(KEY_GLASS_OUTSIDE_NAV_BAR, value).apply()
+    }
+
     fun setFrostedGlass(value: Boolean) {
         frostedGlass.value = value
         prefs.edit().putBoolean(KEY_FROSTED_GLASS, value).apply()
@@ -2520,6 +2532,46 @@ object AppSettings {
         setGlassIndicator(preset.indicator)
         setGlassBar(preset.bar)
         setFrostedGlass(preset.frosted)
+    }
+
+    enum class GlassImportResult { OK, INVALID, FULL }
+
+    private const val GLASS_SHARE_PREFIX = "zenith-glass:v1:"
+
+    /** Kode teks preset yang bisa ditempel di chat lalu diimpor orang lain. */
+    fun exportGlassUserPreset(preset: GlassUserPreset): String {
+        val json = glassUserPresetToJson(preset).toString()
+        val encoded = android.util.Base64.encodeToString(
+            json.toByteArray(Charsets.UTF_8),
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
+        )
+        return GLASS_SHARE_PREFIX + encoded
+    }
+
+    /** Membaca kode hasil [exportGlassUserPreset] dan menambahkannya ke My presets. */
+    fun importGlassUserPreset(code: String): GlassImportResult {
+        val body = code.substringAfter(GLASS_SHARE_PREFIX, "").trim().takeWhile { !it.isWhitespace() }
+        if (body.isEmpty()) return GlassImportResult.INVALID
+        val parsed = runCatching {
+            val raw = android.util.Base64.decode(
+                body,
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING,
+            )
+            glassUserPresetFromJson(org.json.JSONObject(String(raw, Charsets.UTF_8)))
+        }.getOrNull() ?: return GlassImportResult.INVALID
+        if (glassUserPresets.value.size >= GLASS_USER_PRESETS_MAX) return GlassImportResult.FULL
+        val base = parsed.name.trim().take(GLASS_USER_PRESET_NAME_MAX).ifEmpty { "Preset" }
+        var name = base
+        var counter = 2
+        while (glassUserPresets.value.any { it.name.equals(name, ignoreCase = true) }) {
+            val suffix = " ($counter)"
+            name = base.take(GLASS_USER_PRESET_NAME_MAX - suffix.length) + suffix
+            counter++
+        }
+        persistGlassUserPresets(
+            glassUserPresets.value + parsed.copy(id = java.util.UUID.randomUUID().toString(), name = name),
+        )
+        return GlassImportResult.OK
     }
 
     fun deleteGlassUserPreset(id: String) {
@@ -3654,6 +3706,7 @@ object AppSettings {
     private const val KEY_LIBRARY_LAYOUT = "library_layout"
     private const val KEY_REDUCE_BLUR = "reduce_dynamic_blur"
     private const val KEY_LIQUID_GLASS = "liquid_glass"
+    private const val KEY_GLASS_OUTSIDE_NAV_BAR = "glass_outside_nav_bar"
     private const val KEY_FROSTED_GLASS = "frosted_glass"
     private const val KEY_GLASS_CLARITY = "glass_clarity"
     private const val KEY_GLASS_CLARITY_LEVEL = "glass_clarity_level"

@@ -24,6 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.request.SuccessResult
+import com.music.zenith.ui.graphics.toImageBitmap
 import coil3.compose.LocalPlatformContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImagePainter
@@ -300,6 +303,22 @@ internal class ArtworkDissolve(first: PlayerArtwork) {
     /** Pengaturan efek cair dari user; hanya dibaca per frame lewat [fluid]. */
     internal var fluidWanted = false
 
+    /** Efek cair versi mesh untuk perangkat tanpa shader AGSL, yaitu di bawah Android 13. */
+    internal var meshWanted = false
+
+    /** Bitmap cover lama gagal dimuat: transisi kembali ke cara biasa. */
+    internal var meshFailed by mutableStateOf(false)
+
+    /** Cover lama sebagai bitmap untuk digambar lewat mesh; null selama belum termuat. */
+    internal var meshBitmap by mutableStateOf<ImageBitmap?>(null)
+
+    internal val meshWarp by lazy(LazyThreadSafetyMode.NONE) { FluidMeshWarp() }
+
+    /** Cover lama digambar lewat mesh (bukan AsyncImage biasa) selama true. */
+    internal val meshReady: Boolean
+        get() = meshWanted && !meshFailed && !light && meshBitmap != null &&
+            outgoing != null && frame == null
+
     /**
      * Transisi ringan (crossfade lembut tanpa sapuan/cair) untuk next/prev saat
      * "efek penuh hanya saat mix" aktif dan tidak ada mix/crossfade berjalan.
@@ -310,7 +329,7 @@ internal class ArtworkDissolve(first: PlayerArtwork) {
      * Efek cair (shader AGSL) menggantikan sapuan geser. Hanya dibaca per frame
      * selama transisi berjalan (progress sudah memicunya), jadi properti biasa.
      */
-    internal val fluid: Boolean get() = fluidWanted && !light
+    internal val fluid: Boolean get() = (fluidWanted || (meshWanted && !meshFailed)) && !light
 
     /** Benih pola noise transisi ini; beda tiap lagu supaya morph tidak identik. */
     internal var seed = 0f
@@ -512,6 +531,23 @@ internal fun rememberArtworkDissolve(
     val dissolve = remember { ArtworkDissolve(art) }
     // Properti biasa, ditulis di komposisi sebelum retarget memulai transisi.
     dissolve.fluidWanted = coverFluid && fluidArtworkSupported
+    dissolve.meshWanted = coverFluid && !fluidArtworkSupported && fluidMeshSupported
+    val meshContext = LocalPlatformContext.current
+    LaunchedEffect(dissolve.outgoing, dissolve.meshWanted) {
+        val old = dissolve.outgoing
+        if (old == null || !dissolve.meshWanted) {
+            dissolve.meshBitmap = null
+            dissolve.meshFailed = false
+            return@LaunchedEffect
+        }
+        dissolve.meshFailed = false
+        val loaded = runCatching {
+            val result = SingletonImageLoader.get(meshContext).execute(old.request)
+            (result as? SuccessResult)?.image?.toImageBitmap()?.let { softwareCopy(it) }
+        }.getOrNull()
+        dissolve.meshBitmap = loaded
+        dissolve.meshFailed = loaded == null
+    }
     // Dilakukan saat komposisi, sebelum sleeve membacanya: frame pertama cover
     // baru harus sudah punya cover lama di atasnya, kalau tidak frame itu
     // adalah cut-nya.
@@ -595,6 +631,14 @@ internal fun rememberArtworkDissolve(
         androidx.compose.runtime.withFrameNanos { }
         // Dinilai ulang saat animasi mulai: flag mix/crossfade bisa menyala sesaat
         // setelah cover berganti, dan cover baru sudah termuat di titik ini.
+        // Versi mesh butuh bitmap cover lama sebelum sapuan mulai. Kalau belum siap
+        // dalam waktu singkat, transisi berjalan tanpa mesh.
+        if (dissolve.meshWanted && dissolve.frame == null) {
+            withTimeoutOrNull(MESH_BITMAP_WAIT_MS) {
+                snapshotFlow { dissolve.meshBitmap }.first { it != null }
+            }
+            if (dissolve.meshBitmap == null) dissolve.meshFailed = true
+        }
         dissolve.light = mixOnlyNow && (!mixingNow || skipFadeNow > 0L) && dissolve.frame == null
         val duration = when {
             // Crossfade next/prev: cover lama melebur ke cover baru selama
@@ -669,6 +713,9 @@ internal fun rememberArtworkDissolve(
 }
 
 private const val ART_DISSOLVE_WAIT_MS = 2_500L
+
+/** Batas menunggu bitmap cover lama untuk efek cair versi mesh. */
+private const val MESH_BITMAP_WAIT_MS = 250L
 
 /** Tanpa efek: batas cover lama ditahan menunggu cover baru, supaya ganti lagu tetap terasa responsif. */
 private const val CUT_HOLD_WAIT_MS = 500L

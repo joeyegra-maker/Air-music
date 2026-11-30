@@ -643,6 +643,7 @@ private fun artworkPageSurface(
     val useLiquidGlass = LocalLiquidGlassEnabled.current && isGlassSupported()
 
     return Modifier
+        .then(if (useLiquidGlass) Modifier else Modifier.navLightShadow(shape, 6.dp))
         .clip(shape)
         .then(
             when {
@@ -662,7 +663,7 @@ private fun artworkPageSurface(
         // also has its refractive highlight, but the navbar retains this edge
         // so these surfaces do as well. Liquid glass memakai rim spekularnya sendiri,
         // tanpa cincin hairline penuh.
-        .then(if (useLiquidGlass) Modifier else Modifier.border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape))
+        .then(if (useLiquidGlass) Modifier else Modifier.border(GLASS_EDGE_WIDTH, navEdgeColor(), shape))
 }
 
 /**

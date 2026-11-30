@@ -49,6 +49,8 @@ object CanvasIndex {
                         source = runCatching { CanvasSource.valueOf(o.optString("source")) }
                             .getOrDefault(CanvasSource.OTHER),
                         portraitUrl = o.stringOrNull("portraitUrl"),
+                        provider = runCatching { CanvasProvider.valueOf(o.optString("provider")) }
+                            .getOrNull(),
                     )
                 }
             }
@@ -100,7 +102,8 @@ object CanvasIndex {
                                 .put("artist", a.artist)
                                 .put("album", a.album)
                                 .put("source", a.source.name)
-                                .put("portraitUrl", a.portraitUrl),
+                                .put("portraitUrl", a.portraitUrl)
+                                .put("provider", a.provider?.name),
                         )
                     }
                     val tmp = File(target.parentFile, target.name + ".tmp")

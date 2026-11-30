@@ -267,6 +267,7 @@ fun SettingsScreen(
     val coverFluidAnimation by AppSettings.coverFluidAnimation.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
+    val glassOutsideNavBar by AppSettings.glassOutsideNavBar.collectAsStateWithLifecycle()
     val liquidGlassSupported = isGlassSupported()
     val lyricsBlur by AppSettings.lyricsBlur.collectAsStateWithLifecycle()
     val liquidFlow by AppSettings.liquidFlow.collectAsStateWithLifecycle()
@@ -1254,7 +1255,7 @@ fun SettingsScreen(
             val coverStyleValue = stringResource(
                 when {
                     !coverSlideAnimation -> R.string.cover_style_off
-                    coverFluidAnimation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> R.string.cover_style_fluid
+                    coverFluidAnimation -> R.string.cover_style_fluid
                     else -> R.string.cover_style_slide
                 },
             )
@@ -1289,11 +1290,30 @@ fun SettingsScreen(
                     onClick = { AppSettings.setLiquidGlass(!liquidGlass) },
                 )
             }
+            // Only while Liquid Glass itself is off: glass stays on every surface
+            // except the nav bar and the mini player.
+            if (!liquidGlass && liquidGlassSupported) {
+                val glassOutsideTitle = stringResource(R.string.glass_outside_nav_bar)
+                row(glassOutsideTitle, "glass", "blur", "navbar", "kaca", "mini player") {
+                    SettingsRow(
+                        icon = SfIcons.AutoAwesome,
+                        title = glassOutsideTitle,
+                        subtitle = stringResource(R.string.glass_outside_nav_bar_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = glassOutsideNavBar,
+                                onCheckedChange = AppSettings::setGlassOutsideNavBar,
+                            )
+                        },
+                        onClick = { AppSettings.setGlassOutsideNavBar(!glassOutsideNavBar) },
+                    )
+                }
+            }
             // One line, like Direct Source Stream under Sources, and only while
             // Liquid Glass is on: it qualifies the glass rather than standing on
             // its own. Its own switch because it costs frames of its own. Reduce
             // dynamic blur turns it off.
-            if (liquidGlass && liquidGlassSupported) {
+            if ((liquidGlass || glassOutsideNavBar) && liquidGlassSupported) {
                 val glassSettingsTitle = stringResource(R.string.glass_settings)
                 row(
                     glassSettingsTitle,
@@ -3352,12 +3372,15 @@ private fun LiquidGlassSettingsContent() {
     val custom by AppSettings.glassCustom.collectAsStateWithLifecycle()
     val indicator by AppSettings.glassIndicator.collectAsStateWithLifecycle()
     val supported = isGlassSupported()
-    val active = liquidGlass && supported
+    val glassOutsideNavBar by AppSettings.glassOutsideNavBar.collectAsStateWithLifecycle()
+    val active = (liquidGlass || glassOutsideNavBar) && supported
     val lensActive = active && !frosted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val bar = GlassBarMetrics.layout
     val userPresets by AppSettings.glassUserPresets.collectAsStateWithLifecycle()
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetToDelete by remember { mutableStateOf<GlassUserPreset?>(null) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    val glassContext = LocalContext.current
     fun step(v: Float) = (v * 2f).roundToInt() / 2f
     fun sizeText(v: Float, unit: String): String {
         val r = (v * 10f).roundToInt() / 10f
@@ -3480,6 +3503,30 @@ private fun LiquidGlassSettingsContent() {
                             Spacer(Modifier.size(12.dp))
                         }
                         Icon(
+                            imageVector = SfIcons.Share,
+                            contentDescription = stringResource(R.string.glass_preset_share),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clickable {
+                                    val clipboard = glassContext.getSystemService(
+                                        android.content.Context.CLIPBOARD_SERVICE,
+                                    ) as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        android.content.ClipData.newPlainText(
+                                            "Zenith glass preset",
+                                            AppSettings.exportGlassUserPreset(preset),
+                                        ),
+                                    )
+                                    Toast.makeText(
+                                        glassContext,
+                                        glassContext.getString(R.string.glass_preset_copied),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                        )
+                        Spacer(Modifier.size(16.dp))
+                        Icon(
                             imageVector = SfIcons.Trash,
                             contentDescription = stringResource(R.string.delete),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3498,6 +3545,13 @@ private fun LiquidGlassSettingsContent() {
             title = stringResource(R.string.glass_preset_save_current),
             enabled = active && userPresets.size < AppSettings.GLASS_USER_PRESETS_MAX,
             onClick = { showSavePresetDialog = true },
+        )
+        RowDivider()
+        SettingsRow(
+            icon = SfIcons.Download,
+            title = stringResource(R.string.glass_preset_import),
+            enabled = active && userPresets.size < AppSettings.GLASS_USER_PRESETS_MAX,
+            onClick = { showImportDialog = true },
         )
     }
 
@@ -4022,6 +4076,71 @@ private fun LiquidGlassSettingsContent() {
         )
     }
 
+    if (showImportDialog) {
+        var codeInput by remember { mutableStateOf(readGlassCodeFromClipboard(glassContext)) }
+        var importError by remember { mutableStateOf<Int?>(null) }
+        val err = importError
+        MacOSAlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            title = { Text(stringResource(R.string.glass_preset_import)) },
+            text = {
+                OutlinedTextField(
+                    value = codeInput,
+                    onValueChange = {
+                        codeInput = it
+                        importError = null
+                    },
+                    label = { Text(stringResource(R.string.glass_preset_import_hint)) },
+                    isError = err != null,
+                    supportingText = if (err != null) {
+                        { Text(stringResource(err)) }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = codeInput.isNotBlank(),
+                    onClick = {
+                        when (AppSettings.importGlassUserPreset(codeInput)) {
+                            AppSettings.GlassImportResult.OK -> {
+                                showImportDialog = false
+                                Toast.makeText(
+                                    glassContext,
+                                    glassContext.getString(R.string.glass_preset_import_ok),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            AppSettings.GlassImportResult.INVALID ->
+                                importError = R.string.glass_preset_import_invalid
+                            AppSettings.GlassImportResult.FULL ->
+                                importError = R.string.glass_preset_import_full
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.glass_preset_import_button))
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            codeInput = readGlassCodeFromClipboard(glassContext, onlyPreset = false)
+                            importError = null
+                        },
+                    ) {
+                        Text(stringResource(R.string.glass_preset_paste))
+                    }
+                    TextButton(onClick = { showImportDialog = false }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                }
+            },
+        )
+    }
+
     presetToDelete?.let { preset ->
         IosConfirmDialog(
             title = stringResource(R.string.glass_preset_delete_title),
@@ -4038,6 +4157,17 @@ private fun LiquidGlassSettingsContent() {
     }
 
     Spacer(Modifier.height(24.dp))
+}
+
+private fun readGlassCodeFromClipboard(
+    context: android.content.Context,
+    onlyPreset: Boolean = true,
+): String {
+    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+        as? android.content.ClipboardManager ?: return ""
+    val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+        ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+    return if (!onlyPreset || text.contains("zenith-glass:v1:")) text else ""
 }
 
 private fun GlassPreset.titleRes(): Int = when (this) {
@@ -4290,7 +4420,7 @@ fun SettingsChoicePage(
                         },
                         onClick = { AppSettings.setCoverSlideAnimation(!slide) },
                     )
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    run {
                         RowDivider()
                         SettingsRow(
                             icon = SfIcons.Waves,

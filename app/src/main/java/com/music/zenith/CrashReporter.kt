@@ -102,7 +102,10 @@ object CrashReporter {
             buildReport(app, thread, error)
         } catch (_: Throwable) {
             try {
-                "Thread: ${thread.name}\n\n" + error.stackTraceToString()
+                "ZENITH CRASH REPORT\nThread: ${thread.name}\n" +
+                    "Error: ${error.javaClass.name}: ${error.message}\n" +
+                    "\n== MEMORI DAN PENYIMPANAN ==\n" + fallbackHeap() +
+                    "\n== STACK TRACE ==\n" + error.stackTraceToString()
             } catch (_: Throwable) {
                 error.javaClass.name
             }
@@ -116,6 +119,14 @@ object CrashReporter {
     }
 
     private fun mb(bytes: Long): String = String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+
+    /** Baris heap minimal untuk laporan cadangan, saat laporan lengkap gagal disusun (misalnya karena OOM). */
+    private fun fallbackHeap(): String {
+        val rt = Runtime.getRuntime()
+        val used = rt.totalMemory() - rt.freeMemory()
+        return "Heap Java: terpakai ${mb(used)}, dialokasi ${mb(rt.totalMemory())}, maks ${mb(rt.maxMemory())}\n" +
+            "Heap Java persen: ${used * 100 / rt.maxMemory()}%\n"
+    }
 
     private fun stamp(ms: Long): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(ms))
@@ -213,8 +224,39 @@ object CrashReporter {
                 "terpakai ${mb(rt.totalMemory() - rt.freeMemory())}, dialokasi ${mb(rt.totalMemory())}, maks ${mb(rt.maxMemory())}",
             )
             kv("Heap native", mb(Debug.getNativeHeapAllocatedSize()))
+            kv("Heap native total", mb(Debug.getNativeHeapSize()))
+            kv("Heap Java persen", "${(rt.totalMemory() - rt.freeMemory()) * 100 / rt.maxMemory()}%")
+            runCatching {
+                val stats = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.memoryStats
+                kv(
+                    "Memori proses (PSS)",
+                    listOf(
+                        "summary.java-heap" to "Java",
+                        "summary.native-heap" to "Native",
+                        "summary.code" to "Code",
+                        "summary.stack" to "Stack",
+                        "summary.graphics" to "Graphics",
+                        "summary.private-other" to "Other",
+                        "summary.system" to "System",
+                        "summary.total-pss" to "Total",
+                    ).mapNotNull { (key, name) ->
+                        stats[key]?.toLongOrNull()?.let { "$name ${mb(it * 1024)}" }
+                    }.joinToString(", "),
+                )
+            }
             val stat = StatFs(app.filesDir.path)
             kv("Penyimpanan", "${mb(stat.availableBytes)} bebas dari ${mb(stat.totalBytes)}")
+        }
+
+        section("PROSES") {
+            val status = File("/proc/self/status").readLines()
+            fun field(name: String) = status.firstOrNull { it.startsWith("$name:") }
+                ?.substringAfter(':')?.trim()
+            kv("RSS", field("VmRSS"))
+            kv("Virtual", field("VmSize"))
+            kv("Puncak RSS", field("VmHWM"))
+            kv("Thread kernel", field("Threads"))
+            kv("FD terbuka", File("/proc/self/fd").list()?.size)
         }
 
         section("BATERAI DAN JARINGAN") {
@@ -256,6 +298,13 @@ object CrashReporter {
         section("THREAD") {
             val all = Thread.getAllStackTraces()
             kv("Jumlah thread", all.size)
+            val tail = Regex("[-_ #]?\\d+$")
+            kv(
+                "Kelompok thread",
+                all.keys.groupingBy { it.name.replace(tail, "") }.eachCount()
+                    .entries.sortedByDescending { it.value }.take(10)
+                    .joinToString { "${it.key} x${it.value}" },
+            )
             if (thread.name != "main") {
                 all.keys.firstOrNull { it.name == "main" }?.let { main ->
                     append("Stack thread main:\n")

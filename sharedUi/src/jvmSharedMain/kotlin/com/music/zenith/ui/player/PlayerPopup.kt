@@ -240,6 +240,7 @@ internal fun PlayerPopup(
                         else -> Modifier.liveMenuFrost(hazeState, MenuFrostDark)
                     },
                 )
+                .then(frost?.let { with(it) { Modifier.frostRim(POPUP_SHAPE) } } ?: Modifier)
                 .border(0.5.dp, Color.White.copy(alpha = 0.10f), POPUP_SHAPE)
                 .onSizeChanged { cardSize = it }
                 .pointerInput(Unit) {

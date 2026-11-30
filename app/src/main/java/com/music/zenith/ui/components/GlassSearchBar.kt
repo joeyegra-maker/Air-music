@@ -248,6 +248,10 @@ fun GlassSearchBar(
     onOpenFraction: (Float) -> Unit = {},
     /** Hands the bar's own open progress up (null once it leaves), so the mini player reads the very same value. */
     onOpenState: (State<Float>?) -> Unit = {},
+    /** true = liquid glass surfaces; false = Haze frosted / solid surfaces, same morph. */
+    glass: Boolean = true,
+    /** The page's Haze source, sampled by the surfaces when [glass] is false. */
+    hazeState: dev.chrisbanes.haze.HazeState? = null,
     modifier: Modifier = Modifier,
 ) {
     // Starts at rest and springs open on the frame it arrives.
@@ -353,7 +357,7 @@ fun GlassSearchBar(
     DisposableEffect(Unit) {
         onDispose { currentOnSourceMenu(null) }
     }
-    val selectedColor = if (contentColor == Color.White) {
+    val selectedColor = if (glass && contentColor == Color.White) {
         lerp(MaterialTheme.colorScheme.primary, Color.White, 0.06f)
     } else {
         MaterialTheme.colorScheme.primary
@@ -427,7 +431,13 @@ fun GlassSearchBar(
                     scaleX = 1f - 0.35f * f
                     scaleY = 1f - 0.35f * f
                 }
-                .then(Modifier.liquidGlass(shape = shape, edgeDepth = barLayout.edgeDepth))
+                .then(
+                    if (glass) {
+                        Modifier.liquidGlass(shape = shape, edgeDepth = barLayout.edgeDepth)
+                    } else {
+                        navFrostModifier(shape, hazeState)
+                    },
+                )
                 .clip(shape)
                 .clickable(
                     enabled = interactive && tabClickable,
@@ -512,7 +522,13 @@ fun GlassSearchBar(
                     width = { rightWidth(progress()) },
                     height = { rowHeight(progress()) },
                 )
-                .then(Modifier.liquidGlass(shape = shape, edgeDepth = barLayout.edgeDepth))
+                .then(
+                    if (glass) {
+                        Modifier.liquidGlass(shape = shape, edgeDepth = barLayout.edgeDepth)
+                    } else {
+                        navFrostModifier(shape, hazeState)
+                    },
+                )
                 .clip(shape),
                 contentAlignment = Alignment.CenterStart,
         ) {

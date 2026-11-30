@@ -316,7 +316,7 @@ private const val ARTIST_LOGO_WIDTH = 0.82f
 private val ABOUT_LOGO_HEIGHT = 56.dp
 
 /** A signature is drawn at this share of a title logo's size. */
-private const val SIGNATURE_SCALE = 0.7f
+private const val SIGNATURE_SCALE = 0.9f
 private const val ARTIST_LOGO_MAX_HEIGHT = 0.30f
 
 private const val LOGO_RETRIES = 2
@@ -1352,7 +1352,10 @@ private fun ReleaseHeader(
         }
         // White until the logo's colour is read, and wherever there is no logo.
         val playColor by animateColorAsState(
-            targetValue = logoColor?.takeIf { titleLogo != null } ?: Color.White,
+            // Slightly paler than the logo's ink so the buttons don't glare.
+            targetValue = logoColor?.takeIf { titleLogo != null }
+                ?.let { androidx.compose.ui.graphics.lerp(it, Color(0xFFD8D8D8), 0.25f) }
+                ?: Color.White,
             animationSpec = tween(260),
             label = "albumPlayColor",
         )
@@ -1958,11 +1961,16 @@ private fun AlbumTitleLogo(
     var attempt by remember(logo.imageUrl) { mutableIntStateOf(0) }
     var failed by remember(logo.imageUrl) { mutableStateOf(false) }
     val isSvg = logo.format == "svg"
+    val isGif = logo.format == "gif"
     val aspect = logo.aspect.coerceIn(0.4f, 6f)
     val request = remember(logo.imageUrl, attempt) {
         ImageRequest.Builder(context).data(logo.imageUrl).apply {
             if (isSvg) {
                 size(SVG_DECODE_WIDTH, (SVG_DECODE_WIDTH / aspect).roundToInt())
+            } else if (isGif) {
+                // A transformation or pixel access would flatten the GIF to
+                // a single frame, so it is decoded as-is and left animated.
+                size(coil3.size.Size.ORIGINAL)
             } else {
                 size(coil3.size.Size.ORIGINAL)
                 transformations(AlbumLogoPaperTransformation)
@@ -2110,11 +2118,27 @@ private fun PageBackground(
                     animationSpec = tween(400),
                     label = "artistClipFade",
                 )
+                // A portrait clip is centre-cropped by the player, which cuts the
+                // top of the head off in this wider frame. Give it its natural
+                // height, pinned to the top, and let the frame clip the foot
+                // (already dissolved into the page) instead.
+                var clipAspect by remember(clip) { mutableFloatStateOf(0f) }
                 CanvasArtworkPlayer(
                     canvas = clip,
                     isPlaying = true,
+                    onAspectRatioChanged = { clipAspect = it },
                     modifier = Modifier
                         .matchParentSize()
+                        .clipToBounds()
+                        .layout { measurable, constraints ->
+                            val w = constraints.maxWidth
+                            val h = constraints.maxHeight
+                            val natural = if (clipAspect > 0f) (w / clipAspect).roundToInt() else h
+                            val placeable = measurable.measure(
+                                Constraints.fixed(w, natural.coerceAtLeast(h)),
+                            )
+                            layout(w, h) { placeable.placeRelative(0, 0) }
+                        }
                         .graphicsLayer { alpha = clipAlpha },
                     onRenderedChanged = {
                         clipShown = it
@@ -2323,7 +2347,7 @@ private fun ActionPill(
     // Black on a light fill, white on a deep one.
     val content = when {
         !filled -> MaterialTheme.colorScheme.onSurface
-        fillColor.luminance() > 0.18f -> Color.Black
+        fillColor.luminance() > 0.3f -> Color.Black
         else -> Color.White
     }
     // Label mengecil bertahap bila tidak muat (font sistem besar, pil sempit).
