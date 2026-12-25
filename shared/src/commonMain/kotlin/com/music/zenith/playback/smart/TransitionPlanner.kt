@@ -794,7 +794,7 @@ private fun lowEnergyChange(
 }
 
 /** Chooses one shared-grid beat for the low-end handoff. */
-private fun bassSwapFractionFor(
+internal fun bassSwapFractionFor(
     analysis: TrackAnalysis,
     nextAnalysis: TrackAnalysis,
     transitionStart: Double,

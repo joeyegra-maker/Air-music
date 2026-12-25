@@ -188,6 +188,21 @@ fun planAutomixV2(
         nextLength - AUTOMIX_V2_CLEARANCE_SECONDS,
         incomingCue + overlapSeconds * tempo.incomingPlaybackRate,
     )
+    // Musical fade: one equal-power fader pair across the whole overlap, with
+    // the low end handed over on a beat chosen from the low-band curves. The
+    // renderer (CrossfadeController.rideBassSwap) takes it from these fields;
+    // no filter ride is requested for a matched blend.
+    val incomingBeatSeconds = 60.0 / tempo.incomingBpm
+    val bassSwapFraction = bassSwapFractionFor(
+        analysis = analysis,
+        nextAnalysis = nextAnalysis,
+        transitionStart = transitionStart,
+        incomingCueTime = incomingCue,
+        outgoingBeatSeconds = outgoing.beatSeconds,
+        incomingBeatSeconds = incomingBeatSeconds,
+        overlapSeconds = overlapSeconds,
+        overlapBeats = overlapBeats,
+    )
     return TransitionPlan(
         markerVisible = true,
         transitionStart = transitionStart,
@@ -201,10 +216,10 @@ fun planAutomixV2(
         outgoingPlaybackRate = 1.0,
         pickupSeconds = audibleStart,
         transitionBeats = overlapBeats,
-        bassSwap = false,
+        bassSwap = true,
         handoffFraction = HANDOFF_FRACTION,
         bedPosition = BED_POSITION,
-        bassSwapFraction = 0.7,
+        bassSwapFraction = bassSwapFraction,
         filterSweep = 0.0,
         filterVariant = FilterTransitionVariant.SWEEP,
         vocalOverlap = vocalOverlap,
