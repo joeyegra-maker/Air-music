@@ -1,0 +1,60 @@
+name: AutoMix v2 apply and build
+on:
+  push:
+    paths:
+      - '.automix-upload/READY'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: automix-v2
+      - name: Rebuild phases from upload
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, gzip
+          from pathlib import Path
+          up = Path('.automix-upload')
+          for name in ['p3', 'p4', 'p5']:
+              parts = sorted(up.glob(name + '.*.b64'), key=lambda p: int(p.name.split('.')[1]))
+              b64 = ''.join(''.join(p.read_text().split()) for p in parts)
+              Path('/tmp/' + name + '.patch').write_bytes(gzip.decompress(base64.b64decode(b64)))
+          PY
+          git config user.name "Zenith AutoMix"
+          git config user.email "zenith@example.com"
+          git apply /tmp/p3.patch
+          git add -A shared
+          git commit -m "AutoMix v2 phase 3: phrase-aligned transition points"
+          git apply /tmp/p4.patch
+          git add -A shared
+          git commit -m "AutoMix v2 phase 4: vocal-aware exit scoring"
+          git apply /tmp/p5.patch
+          git add -A shared
+          git commit -m "AutoMix v2 phase 5: musical fade and beat-aligned bass swap"
+          git rm -rq .automix-upload .github/workflows/automix-v2-apply.yml
+          git commit -m "AutoMix v2: remove temporary upload helper [no build]"
+          git push
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install CMake and NDK
+        run: |
+          SDKM="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "cmake;3.22.1" "ndk;27.0.12077973"
+      - name: Build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDevDebug --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: automix-v2-debug-apk
+          path: app/build/outputs/apk/dev/debug/*.apk
