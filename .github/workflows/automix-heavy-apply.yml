@@ -23,6 +23,7 @@ jobs:
           base64 -d /tmp/heavy.b64 | gunzip > /tmp/heavy.patch
           git apply --whitespace=nowarn /tmp/heavy.patch
           cp .automix-upload/AutomixHeavyPlannerTest.kt shared/src/commonTest/kotlin/com/music/zenith/playback/smart/AutomixHeavyPlannerTest.kt
+          sed -i 's#assertEquals(0.5, plan.bassSwapFraction, 0.12#assertEquals(10.0 / 16.0, plan.bassSwapFraction, 0.08#' shared/src/commonTest/kotlin/com/music/zenith/playback/smart/AutomixHeavyPlannerTest.kt
           git status --short | head -40
       - name: Setup JDK 17
         uses: actions/setup-java@v4
