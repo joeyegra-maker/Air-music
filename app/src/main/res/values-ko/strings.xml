@@ -961,7 +961,9 @@
     <string name="delete_download_confirmation">이 기기에서 “%1$s” 삭제할까요? 확인하려면 다시 탭하세요.</string>
     <string name="automix_enabled_subtitle">곡 자체를 분석해 모든 전환의 타이밍과 블렌딩을 맞춰요. 기기가 뜨거워지거나 재생이 끊기면 꺼 주세요.</string>
     <string name="automix_model_title">Automix 모델 다운로드</string>
-    <string name="automix_model_message">Automix에는 작은 분석 모델 두 개(약 30MB)가 필요해요. 한 번만 다운로드하며 이 기기에 저장돼요.</string>
+    <string name="automix_model_message">Automix에는 작은 분석 모델 두 개(약 30MB)와 무거운 보컬 모델 하나(약 67MB)가 필요해요. 한 번만 다운로드하며 이 기기에 저장돼요.</string>
+    <string name="automix_heavy_ai">고성능 AI 분석</string>
+    <string name="automix_heavy_ai_subtitle">큰 보컬 분리 모델로 더 깨끗한 믹스 지점과 보컬 더킹을 사용해요. 한 번만 다운로드해요(약 67MB).</string>
     <string name="automix_model_download">다운로드</string>
 
     <string name="automix_disabled_subtitle">슬라이더 없이 전환의 타이밍과 블렌딩을 자동으로 맞춰요. 느린 기기에서는 성능이 달라질 수 있어요.</string>

@@ -121,10 +121,28 @@ object AutomixModels {
     private const val BASE_URL =
         "https://github.com/rezapranata089-bit/Zenith/raw/main/app/src/main/assets/"
 
+    /** The two light models Automix always needs (beat grid + open-unmix vocal mask). */
     private val names get() = listOf(BeatTracker.MODEL_ASSET, VocalTracker.MODEL_ASSET)
 
-    /** Apakah kedua model sudah ada (hasil unduhan atau masih dibundel di build lama). */
+    /**
+     * Heavy UVR MDX-Net vocal separation model (about 67 MB, MIT). Downloaded
+     * once from the official UVR release and verified by SHA-256. It is
+     * optional: if it is missing, Automix still runs on the light/heuristic
+     * vocal path.
+     */
+    private val heavyNames get() = listOf(HeavyVocalSeparator.MODEL_ASSET)
+
+    private fun urlFor(name: String): String =
+        if (name == HeavyVocalSeparator.MODEL_ASSET) HeavyVocalSeparator.MODEL_URL else BASE_URL + name
+
+    private fun shaFor(name: String): String? =
+        if (name == HeavyVocalSeparator.MODEL_ASSET) HeavyVocalSeparator.MODEL_SHA256 else null
+
+    /** Apakah model dasar sudah ada (hasil unduhan atau masih dibundel di build lama). */
     fun isReady(context: Context): Boolean = names.all { present(context, it) }
+
+    /** Whether the optional heavy separation model is already on disk. */
+    fun isHeavyReady(context: Context): Boolean = heavyNames.all { present(context, it) }
 
     private fun present(context: Context, name: String): Boolean {
         val file = File(context.filesDir, name)
@@ -141,13 +159,34 @@ object AutomixModels {
         onProgress: (Int) -> Unit,
         isCancelled: () -> Boolean,
     ): Boolean {
-        val missing = names.filterNot { present(context, it) }
-        if (missing.isEmpty()) return true
-        missing.forEachIndexed { index, name ->
-            val ok = fetch(context, name, isCancelled) { fraction ->
-                onProgress((((index + fraction) / missing.size) * 100).toInt())
+        val missingBase = names.filterNot { present(context, it) }
+        val missingHeavy = heavyNames.filterNot { present(context, it) }
+        val total = missingBase.size + missingHeavy.size
+        if (total == 0) {
+            onProgress(100)
+            return true
+        }
+        var index = 0
+        for (name in missingBase) {
+            val current = index
+            val ok = fetch(context, name, isCancelled, urlFor(name), shaFor(name)) { fraction ->
+                onProgress((((current + fraction) / total) * 100).toInt())
             }
             if (!ok) return false
+            index += 1
+        }
+        for (name in missingHeavy) {
+            val current = index
+            val ok = fetch(context, name, isCancelled, urlFor(name), shaFor(name)) { fraction ->
+                onProgress((((current + fraction) / total) * 100).toInt())
+            }
+            if (!ok) {
+                android.util.Log.w(
+                    "AutomixModels",
+                    "Heavy model download failed; Automix will use the light/heuristic vocal path",
+                )
+            }
+            index += 1
         }
         onProgress(100)
         return true
@@ -158,18 +197,25 @@ object AutomixModels {
         context: Context,
         name: String,
         isCancelled: () -> Boolean,
+        url: String,
+        expectedSha256: String?,
         onFraction: (Float) -> Unit,
     ): Boolean {
         val target = File(context.filesDir, name)
         val temp = File(context.filesDir, "$name.${System.nanoTime()}.part")
         var connection: HttpURLConnection? = null
         try {
-            connection = URL(BASE_URL + name).openConnection() as HttpURLConnection
+            connection = URL(url).openConnection() as HttpURLConnection
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
             connection.instanceFollowRedirects = true
             if (connection.responseCode != 200) return false
             val total = connection.contentLengthLong
+            val digest = if (expectedSha256 != null) {
+                java.security.MessageDigest.getInstance("SHA-256")
+            } else {
+                null
+            }
             connection.inputStream.use { input ->
                 temp.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -179,13 +225,22 @@ object AutomixModels {
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
+                        digest?.update(buffer, 0, read)
                         done += read
                         if (total > 0) onFraction((done.toFloat() / total).coerceAtMost(1f))
                     }
                 }
             }
             // Ukuran harus sama dengan yang dijanjikan server, supaya model terpotong tidak dipakai.
-            return temp.length() > 0L && (total <= 0L || temp.length() == total) && temp.renameTo(target)
+            if (temp.length() <= 0L || (total > 0L && temp.length() != total)) return false
+            if (digest != null && expectedSha256 != null) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                    android.util.Log.w("AutomixModels", "Checksum mismatch for $name; model discarded")
+                    return false
+                }
+            }
+            return temp.renameTo(target)
         } catch (e: Exception) {
             return false
         } finally {

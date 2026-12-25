@@ -221,6 +221,15 @@ data class TransitionPlan(
      */
     val vocalOverlap: Double = 0.0,
     /**
+     * How much the outgoing vocal should be ducked during the blend, 0..1.
+     * Derived from the separated vocal map over the overlap; the renderer
+     * takes it as an extra low-pass/high-pass amount so the outgoing voice
+     * moves out of the way of the incoming one.
+     */
+    val outgoingVocalDuck: Double = 0.0,
+    /** Which analysis path produced the outgoing vocal map (heavy-ai/light-ai/heuristic). */
+    val vocalAnalysisPath: String = "",
+    /**
      * The tempi the overlap is built on, which are **not** the analyses' raw
      * BPMs: the incoming one has been folded into the outgoing one's octave.
      * Zero when the plan is not beat-matched.

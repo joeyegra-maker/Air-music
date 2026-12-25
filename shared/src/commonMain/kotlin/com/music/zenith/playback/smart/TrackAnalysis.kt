@@ -94,6 +94,13 @@ data class TrackAnalysis(
     val vocalActivityMask: List<Double> = emptyList(),
     /** Whole-track vocal likelihood, distinct from the per-sample [vocalActivityMask]. */
     val vocalProbability: Double = 0.0,
+    /**
+     * Which path produced [vocalActivityMask]: "heavy-ai:..." (UVR MDX-Net),
+     * "light-ai" (open-unmix), or "heuristic". Blank means unknown; see
+     * [vocalPathLabel]. Not persisted in AnalysisStore; the analyzer fills it
+     * when it runs or restores the heavy cache.
+     */
+    val vocalAnalysisPath: String = "",
 
     /**
      * Beat This!'s grid over the opening (what the track is mixed *in* on) and

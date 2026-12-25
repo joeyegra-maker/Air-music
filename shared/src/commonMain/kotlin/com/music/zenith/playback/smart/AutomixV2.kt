@@ -192,6 +192,15 @@ fun planAutomixV2(
     // the low end handed over on a beat chosen from the low-band curves. The
     // renderer (CrossfadeController.rideBassSwap) takes it from these fields;
     // no filter ride is requested for a matched blend.
+    // Heavy vocal map (or the light mask when it is absent): how much the
+    // outgoing voice is still present across the overlap decides how far the
+    // renderer ducks it out of the incoming track's way.
+    val outgoingVocal = vocalActivityBetween(analysis, transitionStart, plannedExit) ?: 0.0
+    val outgoingVocalDuck = if (vocalOverlap > 0.0 && outgoingVocal >= VOCAL_ACTIVE_THRESHOLD) {
+        outgoingVocal.coerceIn(0.0, 1.0)
+    } else {
+        0.0
+    }
     val incomingBeatSeconds = 60.0 / tempo.incomingBpm
     val bassSwapFraction = bassSwapFractionFor(
         analysis = analysis,
@@ -223,6 +232,8 @@ fun planAutomixV2(
         filterSweep = 0.0,
         filterVariant = FilterTransitionVariant.SWEEP,
         vocalOverlap = vocalOverlap,
+        outgoingVocalDuck = outgoingVocalDuck,
+        vocalAnalysisPath = analysis.vocalPathLabel(),
         outgoingBpm = tempo.outgoingBpm,
         incomingBpm = tempo.incomingBpm,
         beatSeconds = outgoing.beatSeconds,

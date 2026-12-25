@@ -711,7 +711,9 @@
     <string name="delete_download_confirmation">Hapus “%1$s” dari perangkat ini? Ketuk lagi untuk konfirmasi.</string>
     <string name="automix_enabled_subtitle">Mengatur waktu dan memadukan setiap transisi dari trek itu sendiri. Nonaktifkan jika ponsel menjadi panas atau pemutaran tersendat.</string>
     <string name="automix_model_title">Unduh model Automix</string>
-    <string name="automix_model_message">Automix membutuhkan dua model analisis kecil (sekitar 30 MB). Diunduh sekali dan disimpan di perangkat ini.</string>
+    <string name="automix_model_message">Automix membutuhkan dua model analisis kecil (sekitar 30 MB) dan satu model vokal berat (sekitar 67 MB). Diunduh sekali dan disimpan di perangkat ini.</string>
+    <string name="automix_heavy_ai">Analisis AI berat</string>
+    <string name="automix_heavy_ai_subtitle">Memakai model pemisah vokal besar untuk titik mix dan peredaman vokal yang lebih bersih. Diunduh sekali (sekitar 67 MB).</string>
     <string name="automix_model_download">Unduh</string>
 
     <string name="automix_disabled_subtitle">Mengatur waktu dan memadukan transisi secara otomatis, tanpa penggeser. Performa dapat bervariasi pada perangkat yang lebih lambat.</string>

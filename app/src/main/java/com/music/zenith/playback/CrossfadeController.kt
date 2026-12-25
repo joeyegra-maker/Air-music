@@ -438,6 +438,7 @@ class CrossfadeController(
         val filterSweep: Double = 0.0,
         val filterVariant: FilterTransitionVariant = FilterTransitionVariant.SWEEP,
         val vocalOverlap: Double = 0.0,
+        val outgoingVocalDuck: Double = 0.0,
         /** Advanced Automix: DJ fader curves, moves on the beat, phase lock, tempo ease-back. */
         val advanced: Boolean = false,
         /** The overlap's length in outgoing beats; 0 when the grid is not trusted. */
@@ -447,7 +448,7 @@ class CrossfadeController(
         echoSeconds: Double = 0.0,
     ) {
         private val grid = if (advanced && beats >= 2.0) beats else 0.0
-        val clash = vocalOverlap.coerceIn(0.0, 1.0)
+        val clash = maxOf(vocalOverlap, outgoingVocalDuck).coerceIn(0.0, 1.0)
 
         /** Echo the outgoing track out rather than fading or filtering it away. Needs the grid it repeats on. */
         val echo = grid > 0 && echoSeconds > 0.0
@@ -1237,6 +1238,8 @@ class CrossfadeController(
         val verdict = "${plan.reason}|${plan.transitionStyle}|fade=${plan.fadeMs}" +
             "|cue=${plan.incomingCueTime}|rate=${plan.incomingPlaybackRate}" +
             "|vocalOverlap=${"%.2f".format(Locale.ROOT, plan.vocalOverlap)}" +
+            "|vocalDuck=${"%.2f".format(Locale.ROOT, plan.outgoingVocalDuck)}" +
+            "|vocalPath=${plan.vocalAnalysisPath}" +
             "|advanced=$advanced|lock=${plan.phaseLock}|variant=${plan.filterVariant}|echo=${plan.echoSeconds}" +
             "|blocked=${plan.blocked}|policy=${plan.policyReasons.joinToString(",")}"
         if (verdict != lastPlanVerdict) {
@@ -1404,6 +1407,7 @@ class CrossfadeController(
                 filterSweep = plan.filterSweep,
                 filterVariant = plan.filterVariant,
                 vocalOverlap = plan.vocalOverlap,
+                outgoingVocalDuck = plan.outgoingVocalDuck,
                 advanced = advanced,
                 beats = if (plan.beatSeconds > 0) plan.fadeSeconds / plan.beatSeconds else 0.0,
                 lockPhase = plan.phaseLock,
@@ -3467,7 +3471,7 @@ class CrossfadeController(
      * track lacking a vocal mask.
      */
     private fun rideVocalSeparation(progress: Float) {
-        val amount = render.vocalOverlap.coerceIn(0.0, 1.0)
+        val amount = maxOf(render.vocalOverlap, render.outgoingVocalDuck).coerceIn(0.0, 1.0)
         if (amount <= 0.0) {
             filters.open()
             return
@@ -3646,7 +3650,7 @@ class CrossfadeController(
         // corner that was here handled a marginal collision and a head-on one
         // identically. At full collision the entry corner reaches
         // [BLEND_ENTRY_CLASH_HIGH_PASS_HZ] and holds longer.
-        val clash = render.vocalOverlap.coerceIn(0.0, 1.0)
+        val clash = maxOf(render.vocalOverlap, render.outgoingVocalDuck).coerceIn(0.0, 1.0)
         val entry = maxOf(
             bassCutoff(1.0 - handover),
             entryHighPass(

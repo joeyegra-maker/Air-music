@@ -670,6 +670,13 @@ object AppSettings {
 
     /** The CPU budget used by Beat This! and vocal analysis for Automix. */
     val automixPerformanceMode = MutableStateFlow(AutomixPerformanceMode.BALANCED)
+
+    /**
+     * Heavy on-device AI stage for Automix: full-track UVR MDX-Net vocal
+     * separation (cached per track). When off or unavailable, the light
+     * open-unmix mask and then the DSP heuristic are used instead.
+     */
+    val automixHeavyAiEnabled = MutableStateFlow(true)
     val skipSilence = MutableStateFlow(false)
 
     /** Requested PCM representation at the Android AudioTrack boundary. */
@@ -1550,6 +1557,7 @@ object AppSettings {
             // Selalu OFF di instalasi baru: model Automix belum ada dan baru diunduh saat saklar dinyalakan.
             .putBoolean(KEY_SMART_FADE, false)
             .putString(KEY_AUTOMIX_PERFORMANCE_MODE, if (capable) "PERFORMANCE" else "BALANCED")
+            .putBoolean(KEY_AUTOMIX_HEAVY_AI, true)
             .putBoolean(KEY_SKIP_SILENCE, true)
             .putString(KEY_OUTPUT_PCM_MODE, if (floatOk) "FLOAT_32" else "PCM_16")
             .putBoolean(KEY_DIRECT_SOURCE_STREAM, true)
@@ -1621,6 +1629,7 @@ object AppSettings {
                 prefs.getString(KEY_AUTOMIX_PERFORMANCE_MODE, null) ?: AutomixPerformanceMode.BALANCED.name,
             )
         }.getOrDefault(AutomixPerformanceMode.BALANCED)
+        automixHeavyAiEnabled.value = prefs.getBoolean(KEY_AUTOMIX_HEAVY_AI, true)
         skipSilence.value = prefs.getBoolean(KEY_SKIP_SILENCE, false)
         outputPcmMode.value = runCatching {
             OutputPcmMode.valueOf(
@@ -2051,6 +2060,11 @@ object AppSettings {
     fun setAutomixPerformanceMode(value: AutomixPerformanceMode) {
         automixPerformanceMode.value = value
         prefs.edit().putString(KEY_AUTOMIX_PERFORMANCE_MODE, value.name).apply()
+    }
+
+    fun setAutomixHeavyAiEnabled(value: Boolean) {
+        automixHeavyAiEnabled.value = value
+        prefs.edit().putBoolean(KEY_AUTOMIX_HEAVY_AI, value).apply()
     }
 
     fun setSkipSilence(value: Boolean) {
@@ -3640,6 +3654,7 @@ object AppSettings {
     private const val KEY_CROSSFADE_ON_SKIP = "crossfade_on_skip"
     private const val KEY_SMART_FADE = "smart_fade_enabled"
     private const val KEY_AUTOMIX_PERFORMANCE_MODE = "automix_performance_mode"
+    private const val KEY_AUTOMIX_HEAVY_AI = "automix_heavy_ai_enabled"
     private const val KEY_SKIP_SILENCE = "skip_silence"
     private const val KEY_OUTPUT_PCM_MODE = "output_pcm_mode"
     private const val KEY_PREFER_USB_DAC = "prefer_usb_dac"

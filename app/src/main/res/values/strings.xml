@@ -1125,7 +1125,9 @@
     <string name="delete_download_confirmation">Remove “%1$s” from this device? Tap again to confirm.</string>
     <string name="automix_enabled_subtitle">Times and blends every transition from the tracks themselves. Turn it off if the phone gets hot or playback stutters.</string>
     <string name="automix_model_title">Download Automix models</string>
-    <string name="automix_model_message">Automix needs two small analysis models (about 30 MB). They download once and stay on this device.</string>
+    <string name="automix_model_message">Automix needs two small analysis models (about 30 MB) and one heavy vocal model (about 67 MB). They download once and stay on this device.</string>
+    <string name="automix_heavy_ai">Heavy AI analysis</string>
+    <string name="automix_heavy_ai_subtitle">Uses the large vocal-separation model for cleaner mix points and vocal ducking. Downloads once (about 67 MB).</string>
     <string name="automix_model_download">Download</string>
 
     <string name="automix_disabled_subtitle">Times and blends transitions automatically, without a slider. Performance may vary on slower devices.</string>

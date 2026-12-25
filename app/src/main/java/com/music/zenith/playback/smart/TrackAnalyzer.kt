@@ -52,6 +52,7 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.roundToInt
 import java.util.Locale
 
 /**
@@ -77,6 +78,30 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         modelPath = { unpackedAsset(VocalTracker.MODEL_ASSET) },
         inferenceThreads = { AppSettings.automixPerformanceMode.value.inferenceThreads },
     )
+
+    /**
+     * Heavy on-device stage: UVR MDX-Net full-track vocal separation and
+     * stem-energy analysis (UVR-MDX-NET-Voc_FT, MIT). Model weights are
+     * downloaded once by AutomixModels, never bundled. Runs on its own low
+     * priority thread so it never blocks playback or the light analysis pass.
+     */
+    private val heavySeparator = HeavyVocalSeparator(
+        modelPath = {
+            java.io.File(context.filesDir, HeavyVocalSeparator.MODEL_ASSET).absolutePath
+        },
+        inferenceThreads = { AppSettings.automixPerformanceMode.value.inferenceThreads },
+        preferNnapi = { AppSettings.automixHeavyAiEnabled.value },
+    )
+    private val heavyStore = HeavyAnalysisStore { context.filesDir }
+    private val heavyResults = ConcurrentHashMap<String, HeavyTrackAnalysis>()
+    private val heavyRunning = ConcurrentHashMap.newKeySet<String>()
+    private val heavyAttempts = ConcurrentHashMap<String, Long>()
+    private val heavyExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "zenith-heavy-automix").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY + 1
+        }
+    }
 
     init {
         // The shared trackers report model failures and their timings through
@@ -342,7 +367,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         executor.execute {
             val stored = store.load(trackId) ?: return@execute
             Log.d(TAG, "Restored analysis for $trackId: bpm=${stored.bpm} conf=${stored.beatConfidence}")
-            if (results.putIfAbsent(trackId, stored) == null) origins[trackId] = "cache"
+            if (results.putIfAbsent(trackId, mergeHeavy(trackId, stored)) == null) origins[trackId] = "cache"
         }
     }
 
@@ -380,7 +405,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                 return@execute
             }
             origins[trackId] = "server"
-            results[trackId] = remote
+            results[trackId] = mergeHeavy(trackId, remote)
             store.markShared(trackId)
             provisional.remove(trackId)
             restoreAttempted.add(trackId)
@@ -510,6 +535,10 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         // Then, for a track nobody on this phone has measured, whatever
         // another listener already uploaded.
         fetchRemoteOnce(trackId, analysisUri, durationSeconds)
+        // Heavy AI stage: analyse the heavy vocal/stem map ahead of time for
+        // the playing and queued tracks, in the background. Cached hits apply
+        // here immediately; misses run on the heavy executor.
+        scheduleHeavy(trackId, analysisUri, durationSeconds)
 
         // A track playing off the device is not a download in progress. Every
         // byte of it is already there, and none of those bytes are in the cache:
@@ -641,7 +670,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                     note(trackId, "full pass ok=${whole != null} decodedShort=${outcome.decodedShort}")
                     if (whole != null) {
                         origins[trackId] = "phone (full)"
-                        results[trackId] = whole
+                        results[trackId] = mergeHeavy(trackId, whole)
                         provisional.remove(trackId)
                         shortDecodes.remove(trackId)
                         // Only the whole-track pass is persisted. A head result
@@ -682,7 +711,7 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                     if (head != null) {
                         provisional.add(trackId)
                         origins[trackId] = "phone (partial)"
-                        results[trackId] = head
+                        results[trackId] = mergeHeavy(trackId, head)
                     }
                 }
             } catch (error: Throwable) {
@@ -1418,6 +1447,11 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                 tailBeats = tailSide,
                 vocalWindows = regions.mapNotNull { it.vocalWindow },
                 levelWindows = regions.mapNotNull { it.levelWindow },
+                vocalAnalysisPath = if (regions.any { it.vocalMask != null }) {
+                    "light-ai:open-unmix"
+                } else {
+                    "heuristic"
+                },
             ),
         )
     }
@@ -1446,6 +1480,166 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
      * which is the shorter of the two models' (the beat model's 1500 frames run
      * to ~30 s). One window is then exactly one inference of each.
      */
+    /**
+     * Applies an already-known heavy analysis to [base] when one exists for
+     * [trackId], from memory or the disk cache. Never runs inference.
+     */
+    private fun mergeHeavy(trackId: String, base: TrackAnalysis): TrackAnalysis {
+        val heavy = heavyResults[trackId]
+            ?: runCatching { heavyStore.load(trackId) }.getOrNull()
+            ?: return base
+        heavyResults[trackId] = heavy
+        return base.withHeavyAnalysis(heavy)
+    }
+
+    /**
+     * Queues the heavy MDX stage for [trackId] if it is cached, or starts it on
+     * the low-priority heavy thread when audio is available. Cheap and safe to
+     * call every tick: running tracks and recent failed attempts are skipped.
+     */
+    private fun scheduleHeavy(trackId: String, uri: Uri, durationSeconds: Double) {
+        if (trackId.isBlank() || stopped) return
+        val cached = heavyResults[trackId]
+            ?: runCatching { heavyStore.load(trackId) }.getOrNull()
+        if (cached != null) {
+            heavyResults[trackId] = cached
+            val base = results[trackId]
+            if (base != null && base.vocalAnalysisPath != "heavy-ai:${cached.model.ifBlank { "mdx" }}") {
+                results[trackId] = base.withHeavyAnalysis(cached)
+            }
+            return
+        }
+        if (!AppSettings.automixHeavyAiEnabled.value) return
+        if (trackId in heavyRunning) return
+        val now = SystemClock.elapsedRealtime()
+        val last = heavyAttempts[trackId]
+        if (last != null && now - last < HEAVY_RETRY_MS) return
+        heavyAttempts[trackId] = now
+        if (!heavyRunning.add(trackId)) return
+        heavyExecutor.execute {
+            try {
+                if (stopped) return@execute
+                val result = analyzeHeavy(trackId, uri, durationSeconds)
+                if (result != null) {
+                    heavyResults[trackId] = result
+                    val base = results[trackId]
+                    if (base != null) results[trackId] = base.withHeavyAnalysis(result)
+                    Log.i(
+                        TAG,
+                        "AutoMix vocal path for $trackId: heavy-ai (${result.model}, " +
+                            "${result.accelerator}, ${result.vocalActivity.size} frames, " +
+                            "${result.sections.size} sections)",
+                    )
+                } else {
+                    Log.i(
+                        TAG,
+                        "AutoMix vocal path for $trackId: heuristic/light fallback " +
+                            "(${heavySeparator.lastError ?: "heavy audio not available yet"})",
+                    )
+                }
+            } catch (error: Throwable) {
+                Log.w(TAG, "Heavy AutoMix analysis of $trackId failed", error)
+            } finally {
+                heavyRunning.remove(trackId)
+                if (heavyRunning.isEmpty()) heavySeparator.release()
+            }
+        }
+    }
+
+    /**
+     * Full-track heavy pass. Decodes the track in 23.7 s groups, runs each 5.9 s
+     * MDX chunk, and builds vocal/drum/bass curves at the model's 43.07 Hz frame
+     * rate. Returns null on any failure so the caller keeps the light/heuristic
+     * path; a successful result is saved to the per-track cache.
+     */
+    private fun analyzeHeavy(trackId: String, uri: Uri, durationSeconds: Double): HeavyTrackAnalysis? {
+        val copy = copyToRead(trackId, uri, durationSeconds) ?: return null
+        val openSource = copy.open
+        var duration = durationSeconds
+        if (!duration.isFinite() || duration <= 0.0) {
+            duration = openSource()?.use(AudioDecoder::containerDurationSeconds) ?: 0.0
+        }
+        if (duration <= 0.0 || !duration.isFinite()) return null
+
+        val sampleRate = MdxStft.SAMPLE_RATE.toDouble()
+        val chunkSamples = MdxStft.CHUNK_SAMPLES
+        val chunksPerGroup = 4
+        val groupSamples = chunkSamples.toLong() * chunksPerGroup
+        val totalSamples = ceil(duration * sampleRate).toLong()
+        val totalFrames = (totalSamples / MdxStft.HOP).toInt() + 1
+
+        val vocalFrames = ArrayList<Float>(totalFrames)
+        val drumFrames = ArrayList<Float>(totalFrames)
+        val bassFrames = ArrayList<Float>(totalFrames)
+
+        var groupStart = 0L
+        while (groupStart < totalSamples) {
+            if (stopped) return null
+            val fromSeconds = groupStart.toDouble() / sampleRate
+            val toSeconds = minOf(duration, (groupStart + groupSamples).toDouble() / sampleRate + 0.05)
+            val decoded = openSource()?.use { source ->
+                AudioDecoder.decodeRegion(source, fromSeconds, toSeconds) { stopped }
+            } ?: return null
+            val actualStart = decoded.second
+            var pcm = decoded.first.samples
+            if (pcm.isEmpty()) return null
+            if (abs(decoded.first.sampleRate - sampleRate) > 1.0) {
+                pcm = MelSpectrogram.resample(pcm, decoded.first.sampleRate, sampleRate) ?: return null
+            }
+            val offset = ((fromSeconds - actualStart) * sampleRate).toLong().coerceAtLeast(0L).toInt()
+            for (c in 0 until chunksPerGroup) {
+                val chunkStart = groupStart + c.toLong() * chunkSamples
+                if (chunkStart >= totalSamples) break
+                val chunk = FloatArray(chunkSamples)
+                val startInPcm = offset + c * chunkSamples
+                val available = (pcm.size - startInPcm).coerceAtLeast(0).coerceAtMost(chunkSamples)
+                if (available <= 0) break
+                System.arraycopy(pcm, startInPcm, chunk, 0, available)
+                val curves = heavySeparator.analyzeChunk(chunk)
+                if (curves == null) {
+                    Log.i(TAG, "Heavy AutoMix stopped for $trackId: ${heavySeparator.lastError}")
+                    return null
+                }
+                val isLastChunk = chunkStart + chunkSamples >= totalSamples
+                val keep = if (isLastChunk) {
+                    (totalFrames - vocalFrames.size).coerceIn(1, MdxStft.DIM_T)
+                } else {
+                    MdxStft.DIM_T - 1
+                }
+                for (i in 0 until keep) {
+                    if (vocalFrames.size >= totalFrames) break
+                    vocalFrames += curves.vocal[i]
+                    drumFrames += curves.drum[i]
+                    bassFrames += curves.bass[i]
+                }
+            }
+            groupStart += groupSamples
+        }
+        if (vocalFrames.isEmpty()) return null
+
+        fun rounded(values: List<Float>): List<Double> =
+            values.map { (it.toDouble() * 1000.0).roundToInt() / 1000.0 }
+        val vocal = rounded(vocalFrames)
+        val drum = rounded(drumFrames)
+        val bass = rounded(bassFrames)
+        val frameRate = sampleRate / MdxStft.HOP
+        val analysis = HeavyTrackAnalysis(
+            version = HEAVY_AUTOMIX_VERSION,
+            trackId = trackId,
+            duration = duration,
+            frameRate = frameRate,
+            vocalActivity = vocal,
+            drumEnergy = drum,
+            bassEnergy = bass,
+            sections = summariseHeavySections(vocal, drum, bass, frameRate),
+            model = HeavyVocalSeparator.MODEL_LABEL,
+            accelerator = heavySeparator.accelerator,
+            createdAtMillis = System.currentTimeMillis(),
+        )
+        heavyStore.save(analysis)
+        return analysis
+    }
+
     private fun modelWindowSeconds(): Double =
         if (VocalSpectrogram.available) {
             (VocalTracker.FIXED_FRAMES - 2) * VocalSpectrogram.hop / VocalSpectrogram.sampleRate
@@ -1837,8 +2031,10 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         failedAt.clear()
         failureRetries.clear()
         discarded.clear()
+        heavyExecutor.shutdownNow()
         tracker.release()
         vocals.release()
+        heavySeparator.release()
     }
 
     private companion object {
@@ -1888,6 +2084,9 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         /** Pause before a written-off track is given another go, and how many times. */
         const val FAILURE_RETRY_DELAY_MS = 45_000L
         const val MAX_FAILURE_RETRIES = 2
+
+        /** Pause before retrying the heavy stage for a track that had no audio or failed. */
+        const val HEAVY_RETRY_MS = 20_000L
 
         /**
          * Clean-slate retries per rendition. One: a discard is worth doing when

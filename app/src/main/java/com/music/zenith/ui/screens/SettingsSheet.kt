@@ -250,6 +250,7 @@ fun SettingsScreen(
     val smartFade by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
     val crossfadeOnSkip by AppSettings.crossfadeOnSkip.collectAsStateWithLifecycle()
     val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
+    val automixHeavyAi by AppSettings.automixHeavyAiEnabled.collectAsStateWithLifecycle()
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
     val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
@@ -994,6 +995,23 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.automix_performance_subtitle),
                         value = automixPerformance.localizedLabel(),
                         onClick = { onOpenChoice(SettingsChoiceKind.AUTOMIX_PERFORMANCE) },
+                    )
+                }
+            }
+            val automixHeavyTitle = stringResource(R.string.automix_heavy_ai)
+            row(automixHeavyTitle, "ai", "model", "heavy", "stem", "vocal") {
+                BypassedByBitPerfect(bitPerfectReady) {
+                    SettingsRow(
+                        icon = SfIcons.AutoAwesome,
+                        title = automixHeavyTitle,
+                        subtitle = stringResource(R.string.automix_heavy_ai_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = automixHeavyAi,
+                                onCheckedChange = AppSettings::setAutomixHeavyAiEnabled,
+                            )
+                        },
+                        onClick = { AppSettings.setAutomixHeavyAiEnabled(!automixHeavyAi) },
                     )
                 }
             }
