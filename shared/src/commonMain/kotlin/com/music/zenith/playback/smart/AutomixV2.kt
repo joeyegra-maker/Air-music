@@ -133,29 +133,50 @@ fun planAutomixV2(
 
     val incomingCue = chooseV2IncomingCue(incoming, audibleStart, latestIncoming)
     if (incomingCue == null || incomingCue < 0.0) return null
+    val vocalConflict = analysis.vocalProbability >= AUTOMIX_V2_VOCAL_CONFLICT &&
+        nextAnalysis.vocalProbability >= AUTOMIX_V2_VOCAL_CONFLICT
 
-    var bars = AUTOMIX_V2_OVERLAP_BARS
     var exit: Double? = null
     var overlapBeats = 0
     var overlapSeconds = 0.0
-    while (bars >= 1) {
+    var vocalOverlap = 0.0
+    val barOptions = listOf(AUTOMIX_V2_OVERLAP_BARS, AUTOMIX_V2_SHORT_OVERLAP_BARS, 2, 1)
+    for (bars in barOptions) {
         val candidateOverlap = bars * AUTOMIX_BEATS_PER_BAR * outgoing.beatSeconds
-        val candidateExit = chooseV2Exit(outgoing, minStart, latestExit, candidateOverlap)
-        if (candidateExit != null) {
-            val incomingResume = incomingCue + candidateOverlap * tempo.incomingPlaybackRate
-            if (incomingResume + AUTOMIX_V2_CLEARANCE_SECONDS <= nextLength) {
-                exit = candidateExit
-                overlapBeats = bars * AUTOMIX_BEATS_PER_BAR
-                overlapSeconds = candidateOverlap
-                break
-            }
+        val candidate = chooseV2Exit(
+            analysis = analysis,
+            nextAnalysis = nextAnalysis,
+            outgoing = outgoing,
+            minStart = minStart,
+            latestExit = latestExit,
+            overlapSeconds = candidateOverlap,
+            incomingCue = incomingCue,
+            incomingRate = tempo.incomingPlaybackRate,
+        ) ?: continue
+        val incomingResume = incomingCue + candidateOverlap * tempo.incomingPlaybackRate
+        if (incomingResume + AUTOMIX_V2_CLEARANCE_SECONDS > nextLength) continue
+        val measured = simultaneousVocalFraction(
+            outgoing = analysis,
+            incoming = nextAnalysis,
+            outStart = candidate.time - candidateOverlap,
+            outEnd = candidate.time,
+            inStart = incomingCue,
+            rate = tempo.incomingPlaybackRate,
+        )
+        val clash = when {
+            measured != null -> measured > VOCAL_CLASH_TOLERANCE
+            else -> vocalConflict
         }
-        bars = when (bars) {
-            AUTOMIX_V2_OVERLAP_BARS -> AUTOMIX_V2_SHORT_OVERLAP_BARS
-            4 -> 2
-            2 -> 1
-            else -> 0
-        }
+        // Both voices over each other (or two sung tracks with no time mask)
+        //: try the shorter four-bar overlap first instead of mixing a long
+        // vocal-on-vocal clash. Never shrink below four bars for vocals alone.
+        if (clash && bars > AUTOMIX_V2_SHORT_OVERLAP_BARS) continue
+        exit = candidate.time
+        overlapBeats = bars * AUTOMIX_BEATS_PER_BAR
+        overlapSeconds = candidateOverlap
+        vocalOverlap = measured
+            ?: if (vocalConflict) AUTOMIX_V2_VOCAL_MASK_PROTECTION else 0.0
+        break
     }
     val plannedExit = exit ?: return null
     val transitionStart = plannedExit - overlapSeconds
@@ -186,7 +207,7 @@ fun planAutomixV2(
         bassSwapFraction = 0.7,
         filterSweep = 0.0,
         filterVariant = FilterTransitionVariant.SWEEP,
-        vocalOverlap = 0.0,
+        vocalOverlap = vocalOverlap,
         outgoingBpm = tempo.outgoingBpm,
         incomingBpm = tempo.incomingBpm,
         beatSeconds = outgoing.beatSeconds,
@@ -197,25 +218,95 @@ fun planAutomixV2(
     )
 }
 
+/** Both tracks are sung through: a conservative overlap when no time mask exists. */
+private const val AUTOMIX_V2_VOCAL_CONFLICT = 0.62
+
+/** Conservative vocal-overlap value when both tracks are sung but no mask is stored. */
+private const val AUTOMIX_V2_VOCAL_MASK_PROTECTION = 0.55
+
+private data class V2ExitCandidate(val time: Double, val kind: String)
+
 /**
- * The latest musical line (phrase boundary first, then downbeat, then beat)
- * inside the exit window. Choosing the latest line near the end keeps the mix
- * at the end of the song instead of cutting it short with a fixed timer; when
- * no line fits, the caller falls back to the existing planner.
+ * Picks the best exit inside the window, vocal-aware when a mask exists.
+ *
+ * Phrase boundaries (8 bars) are preferred, then four-bar lines, then plain
+ * downbeats, then beats, each scored by how late it is and by how little the
+ * two tracks sing over each other there. An outgoing vocal line still in
+ * progress at the exit is penalised, so the planner waits for a quiet gap or
+ * an earlier clean phrase line rather than fading a lyric out mid-word.
  */
 private fun chooseV2Exit(
+    analysis: TrackAnalysis,
+    nextAnalysis: TrackAnalysis,
     outgoing: AutomixBeatGrid,
     minStart: Double,
     latestExit: Double,
     overlapSeconds: Double,
-): Double? {
+    incomingCue: Double,
+    incomingRate: Double,
+): V2ExitCandidate? {
     val earliest = minStart + overlapSeconds
     if (!earliest.isFinite() || !latestExit.isFinite() || latestExit + 1e-6 < earliest) return null
-    fun latestWithin(lines: List<Double>): Double? =
-        lines.filter { it.isFinite() && it >= earliest - 1e-6 && it <= latestExit + 1e-6 }.maxOrNull()
-    return latestWithin(outgoing.phraseBoundaries)
-        ?: latestWithin(outgoing.downbeats)
-        ?: latestWithin(outgoing.beats)
+    fun inWindow(t: Double) = t.isFinite() && t >= earliest - 1e-6 && t <= latestExit + 1e-6
+
+    val candidates = LinkedHashMap<Double, V2ExitCandidate>()
+    outgoing.phraseBoundaries.filter(::inWindow).forEach {
+        candidates.putIfAbsent(it, V2ExitCandidate(it, "phrase"))
+    }
+    outgoing.downbeats.forEachIndexed { index, t ->
+        if (inWindow(t)) {
+            val kind = if (index % 4 == 0) "four-bar" else "downbeat"
+            candidates.putIfAbsent(t, V2ExitCandidate(t, kind))
+        }
+    }
+    outgoing.beats.filter(::inWindow).forEach {
+        candidates.putIfAbsent(it, V2ExitCandidate(it, "beat"))
+    }
+    if (candidates.isEmpty()) return null
+
+    val span = (latestExit - earliest).coerceAtLeast(1e-6)
+    val tailWindow = max(1.0, outgoing.beatSeconds * 2)
+    var best: V2ExitCandidate? = null
+    var bestScore = Double.NEGATIVE_INFINITY
+    for (candidate in candidates.values) {
+        val start = candidate.time - overlapSeconds
+        var score = when (candidate.kind) {
+            "phrase" -> 0.0
+            "four-bar" -> -0.15
+            "downbeat" -> -0.35
+            else -> -0.8
+        }
+        score += ((candidate.time - earliest) / span).coerceIn(0.0, 1.0) * 0.6
+
+        val tail = vocalActivityBetween(analysis, candidate.time - tailWindow, candidate.time)
+        if (tail != null && tail.isFinite()) {
+            // A vocal still running at the exit is the lyric being cut early.
+            if (tail >= VOCAL_ACTIVE_THRESHOLD) score -= 0.8 * tail.coerceIn(0.0, 1.0)
+            else score += 0.15
+        }
+        val outVocal = vocalActivityBetween(analysis, start, candidate.time)
+        if (outVocal != null && outVocal.isFinite()) {
+            score -= 0.35 * outVocal.coerceIn(0.0, 1.0)
+        }
+        val simultaneous = simultaneousVocalFraction(
+            outgoing = analysis,
+            incoming = nextAnalysis,
+            outStart = start,
+            outEnd = candidate.time,
+            inStart = incomingCue,
+            rate = incomingRate,
+        )
+        if (simultaneous != null && simultaneous.isFinite()) {
+            score -= 2.0 * simultaneous.coerceIn(0.0, 1.0)
+        }
+        if (best == null || score > bestScore + 1e-9 ||
+            (abs(score - bestScore) <= 1e-9 && candidate.time > best!!.time)
+        ) {
+            best = candidate
+            bestScore = score
+        }
+    }
+    return best
 }
 
 /**

@@ -159,6 +159,57 @@ class AutomixV2PlannerTest {
         assertEquals("automix-v2", started.reason)
     }
 
+    private fun TrackAnalysis.withVocalMask(activeFrom: Double, activeUntil: Double, level: Double = 0.85) =
+        copy(
+            energyCurve = energyCurve,
+            vocalActivityMask = energyCurve.map {
+                if (it.time >= activeFrom && it.time <= activeUntil) level else 0.0
+            },
+        )
+
+    @Test
+    fun exitWaitsForAVocalGapWhenTheOutgoingLyricIsStillRunning() {
+        val base = track("out", 120.0)
+        // Sung through the last phrase line, quiet on the phrase before it.
+        val out = base.withVocalMask(activeFrom = 180.0, activeUntil = 200.0)
+        val next = track("next", 120.0).withVocalMask(activeFrom = 0.0, activeUntil = 200.0, level = 0.85)
+        val plan = assertNotNull(planAutomixV2(out, next, 200.0, 200.0))
+        assertTrue(
+            plan.transitionEnd < 180.0,
+            "exit ${plan.transitionEnd} should move off the sung final phrase",
+        )
+        assertTrue(out.phraseBoundaries.any { abs(it - plan.transitionEnd) < 1e-6 })
+        assertTrue(plan.vocalOverlap <= VOCAL_CLASH_TOLERANCE + 1e-6, "overlap ${plan.vocalOverlap} should be quiet")
+    }
+
+    @Test
+    fun vocalClashShortensTheOverlapToFourBars() {
+        val out = track("out", 120.0).withVocalMask(0.0, 200.0)
+        val next = track("next", 120.0).withVocalMask(0.0, 200.0)
+        val plan = assertNotNull(planAutomixV2(out, next, 200.0, 200.0))
+        assertEquals(16, plan.transitionBeats, "a vocal-on-vocal clash drops to 4 bars")
+        assertEquals(8.0, plan.fadeSeconds, 1e-6)
+        assertTrue(plan.vocalOverlap > 0.5, "the renderer needs the clash strength: ${plan.vocalOverlap}")
+    }
+
+    @Test
+    fun twoSungTracksWithoutAMaskUseTheConservativeOverlapValue() {
+        val out = track("out", 120.0).copy(vocalProbability = 0.9)
+        val next = track("next", 120.0).copy(vocalProbability = 0.9)
+        val plan = assertNotNull(planAutomixV2(out, next, 200.0, 200.0))
+        assertTrue(plan.vocalOverlap >= 0.5, "missing mask must not read as instrumental")
+        assertTrue(plan.transitionBeats <= 16, "shorter overlap when both tracks sing")
+    }
+
+    @Test
+    fun instrumentalOutroKeepsTheFullEightBarOverlap() {
+        val out = track("out", 120.0).withVocalMask(0.0, 60.0, level = 0.9)
+        val next = track("next", 120.0).withVocalMask(0.0, 200.0, level = 0.9)
+        val plan = assertNotNull(planAutomixV2(out, next, 200.0, 200.0))
+        assertEquals(32, plan.transitionBeats)
+        assertEquals(0.0, plan.vocalOverlap, 1e-9)
+    }
+
     @Test
     fun classicPlansAreNotTouchedByAutomixV2() {
         val out = track("out", 120.0)
