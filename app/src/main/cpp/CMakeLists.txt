@@ -26,9 +26,11 @@ add_library(zenith_analysis SHARED
     ${ZENITH_NATIVE_DIR}/analyzer/resampler.cpp
     ${ZENITH_NATIVE_DIR}/analyzer/mel_spectrogram.cpp
     ${ZENITH_NATIVE_DIR}/analyzer/vocal_spectrogram.cpp
+    ${ZENITH_NATIVE_DIR}/analyzer/mdx_spectrogram.cpp
     jni/analysis_jni.cpp
     jni/mel_jni.cpp
     jni/vocal_jni.cpp
+    jni/mdx_jni.cpp
 )
 
 target_include_directories(zenith_analysis PRIVATE
