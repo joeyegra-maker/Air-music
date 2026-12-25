@@ -1706,6 +1706,29 @@ private fun planTransitionInner(
         }
     }
 
+    // AutoMix v2: phrase-aligned, tempo-matched 32-beat mixes ported from
+    // automix-engine's method. Used only when both grids are beat-match
+    // confident; a null answer falls through to the planner below unchanged.
+    if (advanced) {
+        planAutomixV2(
+            analysis = analysis,
+            nextAnalysis = nextAnalysis,
+            length = length,
+            nextLength = nextLength,
+        )?.takeIf { playbackTime < it.transitionEnd }?.let { plan ->
+            val started = playbackTime >= plan.transitionStart
+            return capIncomingSkip(
+                plan.copy(
+                    shouldStart = started,
+                    policyReasons = policy.reasons,
+                    reason = if (started) "automix-v2" else "before-automix-v2",
+                ),
+                nextAnalysis,
+                nextLength,
+            )
+        }
+    }
+
     phraseSwitch(analysis, nextAnalysis, length, nextLength, advanced)
         ?.takeIf { playbackTime < it.transitionEnd }
         ?.let { plan ->

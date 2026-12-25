@@ -1,0 +1,178 @@
+package com.music.zenith.playback.smart
+
+import kotlin.math.abs
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class AutomixV2PlannerTest {
+
+    /** A synthetic, fully analysed track on a steady 4/4 grid. */
+    private fun track(
+        id: String,
+        bpm: Double,
+        duration: Double = 200.0,
+        confidence: Double = 0.9,
+        audibleStart: Double = 0.5,
+        phraseEveryBars: Int = 8,
+        contentEnd: Double = duration - 2.0,
+    ): TrackAnalysis {
+        val beat = 60.0 / bpm
+        val downbeats = generateSequence(audibleStart) { it + 4 * beat }
+            .takeWhile { it < duration - 1.0 }
+            .toList()
+        val phrases = downbeats.filterIndexed { index, _ -> index % phraseEveryBars == 0 }
+        val energy = (0 until (duration * 2).toInt()).map { EnergySample(it / 2.0, 1.0) }
+        return TrackAnalysis(
+            status = TrackAnalysis.STATUS_READY,
+            trackId = id,
+            duration = duration,
+            bpm = bpm,
+            beatInterval = beat,
+            beatConfidence = confidence,
+            downbeats = downbeats,
+            phraseBoundaries = phrases,
+            firstBeat = audibleStart,
+            audibleStartTime = audibleStart,
+            contentEndTime = contentEnd,
+            energyCurve = energy,
+            vocalProbability = 0.1,
+        )
+    }
+
+    @BeforeTest
+    fun clearCaches() = AutomixBeatGridCache.clear()
+
+    @Test
+    fun mixExitsOnAPhraseBoundaryAndRunsWholeBars() {
+        val out = track("out", 120.0)
+        val next = track("next", 120.0)
+        val plan = assertNotNull(planAutomixV2(out, next, 200.0, 200.0))
+
+        assertEquals(TransitionStyle.DJ_BLEND, plan.transitionStyle)
+        assertTrue(
+            out.phraseBoundaries.any { abs(it - plan.transitionEnd) < 1e-6 },
+            "exit ${plan.transitionEnd} should be a phrase boundary",
+        )
+        assertTrue(
+            out.downbeats.any { abs(it - plan.transitionStart) < 1e-6 },
+            "entry ${plan.transitionStart} should be a downbeat",
+        )
+        val bars = plan.fadeSeconds / (4 * plan.beatSeconds)
+        assertEquals(bars.toInt().toDouble(), bars, 1e-6, "whole bars only, got $bars")
+        assertEquals(32, plan.transitionBeats, "8 bars = 32 beats")
+        assertEquals(32 * 0.5, plan.fadeSeconds, 1e-6)
+        assertEquals(plan.transitionStart + plan.fadeSeconds, plan.transitionEnd, 1e-6)
+        assertEquals("automix-v2", plan.reason)
+        assertEquals(0.0, plan.echoSeconds)
+        assertTrue(!plan.phaseLock)
+    }
+
+    @Test
+    fun mixNeverStartsBeforeTheLastPartOfTheSong() {
+        val out = track("out", 120.0, duration = 120.0, contentEnd = 118.0)
+        val next = track("next", 120.0, duration = 120.0, contentEnd = 118.0)
+        val plan = assertNotNull(planAutomixV2(out, next, 120.0, 120.0))
+        assertTrue(
+            plan.transitionStart >= AUTOMIX_V2_MIN_EXIT_FRACTION * 120.0 - 1e-6,
+            "started at ${plan.transitionStart}s, before the 55% guard",
+        )
+        assertTrue(plan.transitionEnd >= plan.transitionStart + plan.fadeSeconds - 1e-6)
+    }
+
+    @Test
+    fun tempoIsMatchedWithoutMovingTheOutgoingDeck() {
+        val out = track("out", 120.0)
+        val next = track("next", 112.0)
+        val plan = assertNotNull(planAutomixV2(out, next, 200.0, 200.0))
+        assertEquals(120.0 / 112.0, plan.incomingPlaybackRate, 1e-3)
+        assertEquals(1.0, plan.outgoingPlaybackRate)
+        assertEquals(120.0, plan.outgoingBpm, 1e-6)
+        assertEquals(112.0, plan.incomingBpm, 1e-6)
+        assertTrue(plan.incomingPlaybackRate in MIN_INCOMING_RATE..MAX_INCOMING_RATE)
+    }
+
+    @Test
+    fun incomingTrackEntersOnItsOwnDownbeat() {
+        val out = track("out", 120.0)
+        val next = track("next", 120.0, audibleStart = 1.25)
+        val plan = assertNotNull(planAutomixV2(out, next, 200.0, 200.0))
+        assertTrue(
+            next.downbeats.any { abs(it - plan.incomingCueTime) < 1e-6 },
+            "incoming cue ${plan.incomingCueTime} should be a downbeat",
+        )
+        assertTrue(plan.incomingCueTime <= latestIncomingCue(200.0) + 1e-6)
+        assertTrue(plan.incomingHandoffTime > plan.incomingCueTime)
+    }
+
+    @Test
+    fun unmixableOrUncertainPairsAreLeftToTheFallback() {
+        // Tempo past the stretch window.
+        assertNull(planAutomixV2(track("out", 120.0), track("next", 94.0), 200.0, 200.0))
+        // Grids not confident enough to beat-match.
+        assertNull(
+            planAutomixV2(
+                track("out", 120.0, confidence = 0.3),
+                track("next", 120.0, confidence = 0.9),
+                200.0,
+                200.0,
+            ),
+        )
+        // No usable tempo at all.
+        assertNull(planAutomixV2(TrackAnalysis(trackId = "empty"), track("next", 120.0), 200.0, 200.0))
+    }
+
+    @Test
+    fun advancedPlannerRoutesAMatchedPairThroughAutomixV2() {
+        val out = track("out", 120.0)
+        val next = track("next", 112.0)
+        val plan = planTransition(
+            analysis = out,
+            nextAnalysis = next,
+            currentTrack = TransitionTrackInfo("out", 200_000),
+            nextTrack = TransitionTrackInfo("next", 200_000),
+            currentTime = 10.0,
+            duration = 200.0,
+            mode = CrossfadeMode.SMART,
+            advanced = true,
+        )
+        assertEquals("before-automix-v2", plan.reason)
+        assertEquals(TransitionStyle.DJ_BLEND, plan.transitionStyle)
+        assertEquals(120.0 / 112.0, plan.incomingPlaybackRate, 1e-3)
+        assertEquals(1.0, plan.outgoingPlaybackRate)
+        assertTrue(plan.transitionStart > 10.0)
+        // Before the window it has not started; at the start it has.
+        val started = planTransition(
+            analysis = out,
+            nextAnalysis = next,
+            currentTrack = TransitionTrackInfo("out", 200_000),
+            nextTrack = TransitionTrackInfo("next", 200_000),
+            currentTime = plan.transitionStart,
+            duration = 200.0,
+            mode = CrossfadeMode.SMART,
+            advanced = true,
+        )
+        assertTrue(started.shouldStart)
+        assertEquals("automix-v2", started.reason)
+    }
+
+    @Test
+    fun classicPlansAreNotTouchedByAutomixV2() {
+        val out = track("out", 120.0)
+        val next = track("next", 112.0)
+        val classic = planTransition(
+            analysis = out,
+            nextAnalysis = next,
+            currentTrack = TransitionTrackInfo("out", 200_000),
+            nextTrack = TransitionTrackInfo("next", 200_000),
+            currentTime = 10.0,
+            duration = 200.0,
+            mode = CrossfadeMode.SMART,
+            advanced = false,
+        )
+        assertTrue(classic.reason != "before-automix-v2")
+    }
+}
