@@ -3,6 +3,8 @@
     { "source": "/canvas.json", "destination": "/api/canvas" }
   ],
   "crons": [
-    { "path": "/api/ping", "schedule": "0 3 * * *" }
+    { "path": "/api/purge", "schedule": "30 3 * * *" },
+    { "path": "/api/visibility", "schedule": "0 15 * * *" },
+    { "path": "/api/visibility", "schedule": "0 21 * * *" }
   ]
 }

@@ -10,7 +10,15 @@ import androidx.compose.ui.graphics.ImageBitmap
  * always exceed it because even black sleeves have noise and compression
  * artefacts that push the average up.
  */
-internal fun isLikelyBlackFrame(bitmap: ImageBitmap): Boolean {
+internal fun isLikelyBlackFrame(bitmap: ImageBitmap): Boolean = isBlackFrame(bitmap, 12)
+
+/**
+ * Stricter variant for the Apple extension strip: only an all-black decoder read
+ * (surface recreation) is rejected, so genuinely dark canvas clips still get a blur.
+ */
+internal fun isPureBlackFrame(bitmap: ImageBitmap): Boolean = isBlackFrame(bitmap, 3)
+
+private fun isBlackFrame(bitmap: ImageBitmap, threshold: Int): Boolean {
     val w = bitmap.width
     val h = bitmap.height
     if (w <= 0 || h <= 0) return true
@@ -31,5 +39,5 @@ internal fun isLikelyBlackFrame(bitmap: ImageBitmap): Boolean {
         }
     }
     val mean = sumLum / count
-    return mean < 12
+    return mean < threshold
 }

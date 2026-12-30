@@ -63,10 +63,13 @@ object CanvasCache {
         // stored span through the evictor, and a ceiling still at its
         // default would evict clips the listener's larger limit allows.
         evictor.maxBytes = AppSettings.canvasCacheLimitBytes.value
+        val dir = File(context.noBackupFilesDir, "canvas")
+        val databaseProvider = StandaloneDatabaseProvider(context)
+        migrateFromCacheDir(File(context.cacheDir, "canvas"), dir, databaseProvider)
         cache = SimpleCache(
-            File(context.cacheDir, "canvas"),
+            dir,
             evictor,
-            StandaloneDatabaseProvider(context),
+            databaseProvider,
         )
         scope.launch {
             AppSettings.canvasCacheLimitBytes.collect { maxBytes ->
@@ -74,6 +77,20 @@ object CanvasCache {
                 evictor.applyNow(cache)
             }
         }
+    }
+
+    private fun migrateFromCacheDir(
+        legacy: File,
+        dir: File,
+        databaseProvider: StandaloneDatabaseProvider,
+    ) {
+        if (!legacy.isDirectory) return
+        if (!dir.exists()) {
+            dir.parentFile?.mkdirs()
+            if (legacy.renameTo(dir)) return
+        }
+        runCatching { SimpleCache.delete(legacy, databaseProvider) }
+            .onFailure { legacy.deleteRecursively() }
     }
 
     /** Bytes the canvas clips occupy on disk right now. */

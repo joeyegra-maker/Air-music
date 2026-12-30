@@ -15,11 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.system.measureTimeMillis
 
@@ -306,21 +303,9 @@ object VersionAudioAligner {
     ): FloatArray {
         val hopSamples = max(1, (sampleRate * (hopMs / 1000.0)).toInt())
         val winSamples = max(hopSamples, (sampleRate * (winMs / 1000.0)).toInt())
-        val numFrames = max(0, (samples.size - winSamples) / hopSamples)
-        if (numFrames <= 0) return FloatArray(0)
-
-        val env = FloatArray(numFrames)
-        for (i in 0 until numFrames) {
-            val start = i * hopSamples
-            val end = min(samples.size, start + winSamples)
-            var sumSq = 0.0
-            for (j in start until end) {
-                val s = samples[j]
-                sumSq += s * s
-            }
-            env[i] = sqrt(sumSq / (end - start)).toFloat()
-        }
-        return env
+        // No native library means no envelope, which crossCorrelate reports as zero confidence.
+        if (!NativeAligner.available) return FloatArray(0)
+        return NativeAligner.nativeEnvelope(samples, hopSamples, winSamples) ?: FloatArray(0)
     }
 
     /**
@@ -363,6 +348,7 @@ object VersionAudioAligner {
         val maxLag = min(maxLagFrames, targetEnv.size - minOverlapFrames)
 
         val crossTerms = crossTermsByLag(sourceEnv, targetEnv)
+            ?: return Correlation(0, 0.0, 0, 0)
 
         val srcPrefix = DoubleArray(sourceEnv.size + 1)
         val srcSqPrefix = DoubleArray(sourceEnv.size + 1)
@@ -421,95 +407,6 @@ object VersionAudioAligner {
      * source + target samples keeps the circular wrap out of the linear range
      * −(n−1)…(m−1), which covers any windowed lag with overlap.
      */
-    private fun crossTermsByLag(source: FloatArray, target: FloatArray): DoubleArray {
-        val n = source.size
-        val m = target.size
-        var fftLen = 1
-        while (fftLen < n + m) fftLen = fftLen shl 1
-
-        val srcRe = DoubleArray(fftLen)
-        val srcIm = DoubleArray(fftLen)
-        for (i in 0 until n) srcRe[i] = source[i].toDouble()
-        val tgtRe = DoubleArray(fftLen)
-        val tgtIm = DoubleArray(fftLen)
-        for (i in 0 until m) tgtRe[i] = target[i].toDouble()
-
-        fft(srcRe, srcIm)
-        fft(tgtRe, tgtIm)
-
-        // conj(X) · Y — the transform of the cross-correlation rather than the
-        // convolution: the conjugate is what keeps the lag sign as written.
-        for (i in 0 until fftLen) {
-            val a = srcRe[i]
-            val b = -srcIm[i]
-            val c = tgtRe[i]
-            val d = tgtIm[i]
-            srcRe[i] = a * c - b * d
-            srcIm[i] = a * d + b * c
-        }
-        fft(srcRe, srcIm, inverse = true)
-
-        val result = DoubleArray(n + m - 1)
-        for (lag in -(n - 1) until m) {
-            val bin = ((lag % fftLen) + fftLen) % fftLen
-            result[lag + n - 1] = srcRe[bin]
-        }
-        return result
-    }
-
-    /**
-     * In-place iterative radix-2 FFT; the arrays' length must be a power of
-     * two. [inverse] divides by the length on the way out.
-     */
-    private fun fft(re: DoubleArray, im: DoubleArray, inverse: Boolean = false) {
-        val n = re.size
-
-        var j = 0
-        for (i in 1 until n) {
-            var bit = n shr 1
-            while (j and bit != 0) {
-                j = j xor bit
-                bit = bit shr 1
-            }
-            j = j or bit
-            if (i < j) {
-                var t = re[i]; re[i] = re[j]; re[j] = t
-                t = im[i]; im[i] = im[j]; im[j] = t
-            }
-        }
-
-        var len = 2
-        while (len <= n) {
-            val angle = 2.0 * PI / len * (if (inverse) 1.0 else -1.0)
-            val stepRe = cos(angle)
-            val stepIm = sin(angle)
-            for (start in 0 until n step len) {
-                var twiddleRe = 1.0
-                var twiddleIm = 0.0
-                for (k in 0 until len / 2) {
-                    val evenRe = re[start + k]
-                    val evenIm = im[start + k]
-                    val oddRe =
-                        re[start + k + len / 2] * twiddleRe - im[start + k + len / 2] * twiddleIm
-                    val oddIm =
-                        re[start + k + len / 2] * twiddleIm + im[start + k + len / 2] * twiddleRe
-                    re[start + k] = evenRe + oddRe
-                    im[start + k] = evenIm + oddIm
-                    re[start + k + len / 2] = evenRe - oddRe
-                    im[start + k + len / 2] = evenIm - oddIm
-                    val nextRe = twiddleRe * stepRe - twiddleIm * stepIm
-                    twiddleIm = twiddleRe * stepIm + twiddleIm * stepRe
-                    twiddleRe = nextRe
-                }
-            }
-            len = len shl 1
-        }
-
-        if (inverse) {
-            for (i in 0 until n) {
-                re[i] /= n
-                im[i] /= n
-            }
-        }
-    }
+    private fun crossTermsByLag(source: FloatArray, target: FloatArray): DoubleArray? =
+        NativeAligner.nativeCrossTerms(source, target)
 }

@@ -101,7 +101,7 @@ object LocalGroups {
         return when (group.kind) {
             ALBUM -> folderSongs.filter { it.albumName == group.name }.sortedForAlbum()
             FOLDER -> folderSongs.filter { it.directory() == group.name }.sortedByTitle()
-            else -> folderSongs.filter { it.hasArtist(group.name) }.sortedByTitle()
+            else -> folderSongs.filter { it.hasArtist(group.name) }.sortedForArtist()
         }
     }
 
@@ -161,8 +161,8 @@ object LocalGroups {
     }
 
     /**
-     * The Artists tab, by name. No cover of their own: a track's sleeve is not
-     * a picture of whoever made it, so the page opens on a placeholder.
+     * The Artists tab, by name. No photo of their own, so the cover borrows the
+     * sleeve of their first track rather than leaving the page on a placeholder.
      */
     fun artistsOf(folderId: String, songs: List<Song>): List<LocalGroup> =
         songs
@@ -219,14 +219,17 @@ object LocalGroups {
         songs = songs.sortedForAlbum(),
     )
 
-    private fun artist(folderId: String, name: String, songs: List<Song>) = LocalGroup(
-        browseId = artistPageId(folderId, name),
-        title = name,
-        subtitle = "",
-        thumbnailUrl = null,
-        type = BrowseType.OTHER,
-        songs = songs.sortedByTitle(),
-    )
+    private fun artist(folderId: String, name: String, songs: List<Song>): LocalGroup {
+        val ordered = songs.sortedForArtist()
+        return LocalGroup(
+            browseId = artistPageId(folderId, name),
+            title = name,
+            subtitle = "",
+            thumbnailUrl = ordered.firstNotNullOfOrNull { it.thumbnailUrl },
+            type = BrowseType.OTHER,
+            songs = ordered,
+        )
+    }
 
     private fun folder(folderId: String, path: String, songs: List<Song>) = LocalGroup(
         browseId = directoryPageId(folderId, path),
@@ -303,6 +306,18 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> = when (order
 
 private fun List<Song>.sortedByTitle(): List<Song> =
     sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+
+/**
+ * One artist's songs album by album: albums by name, each in its own track
+ * order, with rows that name no album after every named one.
+ */
+private fun List<Song>.sortedForArtist(): List<Song> =
+    sortedWith(
+        compareBy<Song> { it.albumName.isNullOrBlank() }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.albumName?.trim().orEmpty() }
+            .thenBy { it.trackNumber ?: Int.MAX_VALUE }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+    )
 
 /**
  * Release order for one tag-derived album: by the file's own track number,

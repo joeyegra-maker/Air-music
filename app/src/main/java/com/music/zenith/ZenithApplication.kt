@@ -109,9 +109,24 @@ class ZenithApplication : Application(), SingletonImageLoader.Factory, Configura
         migrateScriptOnlyAppLocale()
         LyricsTranslation.cacheDir = cacheDir
         AiLyricsTranslator.configProvider = { AppSettings.aiTranslate.value }
+        val baseHeaderLines = com.music.zenith.data.TrackLog.headerLines
+        com.music.zenith.data.TrackLog.headerLines = {
+            baseHeaderLines() + runCatching {
+                fun sizeOf(f: java.io.File): Long = f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                listOfNotNull(cacheDir, codeCacheDir, externalCacheDir).map { root ->
+                    val parts = root.listFiles().orEmpty()
+                        .map { it.name to sizeOf(it) }
+                        .sortedByDescending { it.second }
+                        .take(8)
+                        .joinToString { "${it.first}=${it.second / (1024 * 1024)}MB" }
+                    "cache audit ${root.name}: total=${sizeOf(root) / (1024 * 1024)}MB, $parts"
+                }
+            }.getOrDefault(emptyList())
+        }
         // PlaybackService shares this process, so seeding the cookie here means
         // stream resolution is authenticated from the first play onwards.
         authStore = AuthStore(this)
+        com.music.zenith.data.discord.SuperProperties.init(this)
         // Opened off the main thread, alongside everything below: none of these
         // reads a setting or the session, and between them they are the slowest
         // opens at startup — SourceRegistry's encrypted store most of all.
@@ -151,11 +166,31 @@ class ZenithApplication : Application(), SingletonImageLoader.Factory, Configura
             CoroutineScope(Dispatchers.IO).launch { Innertube.ensureSessionScope() }
         }
         AppSettings.init(this, authStore)
+        // The saved-downloads record is decoded from one large preference, which
+        // grows with the library. It only needs the preferences file, so it is
+        // read beside the inits below and joined before PlaylistSync needs it.
+        val downloadsInit = thread(name = "startup-downloads") {
+            Downloads.init(this)
+        }
+        // Opening a SimpleCache scans its folder and database, the heaviest
+        // thing left on the main thread at launch. Both caches only need the
+        // settings read above, so they open beside the inits below and are
+        // joined before onCreate returns.
+        com.music.zenith.data.OwnerMedia.token =
+            getSharedPreferences("owner_media", MODE_PRIVATE).getString("token", "").orEmpty()
+        val cacheInit = thread(name = "startup-cache") {
+            AudioCache.init(this)
+            CanvasCache.init(this)
+        }
         // Cache halaman browse (album, artis, explore) di disk: hemat data dan tetap tampil offline.
         Innertube.browseCacheDir = cacheDir.resolve("browse_cache")
         // Lirik yang sudah ketemu + jawaban lookup artis Apple, juga di disk.
         com.music.zenith.data.lyrics.LyricsDiskCache.dir = cacheDir.resolve("lyrics_cache")
-        com.music.zenith.data.canvas.AppleArtistArtRepository.init(cacheDir.resolve("apple_artist_art.json"))
+        com.music.zenith.data.canvas.AppleArtistArtRepository.init(cacheDir.resolve("apple_artist_art_v3.json"))
+        // Hasil lookup logo album dan signature artis juga disimpan di disk, supaya halaman
+        // langsung menampilkan logo tanpa menunggu API. API tetap dicek ulang tiap halaman dibuka.
+        com.music.zenith.data.canvas.AlbumLogoRepository.init(noBackupFilesDir.resolve("album_logo_meta_v1.json"))
+        com.music.zenith.data.canvas.ArtistSignatureRepository.init(noBackupFilesDir.resolve("artist_signature_meta_v3.json"))
         // Before anything resolves a track: an addon with `checkValidLossless`
         // is gated on this, and the gate reads "no" until it has looked.
         com.music.zenith.playback.audio.LosslessOutput.init(this)
@@ -173,8 +208,8 @@ class ZenithApplication : Application(), SingletonImageLoader.Factory, Configura
         // snapshot below is turned back into queue items.
         OriginalVersion.init(this)
         // What's already saved to Downloads, so the song menu can say so
-        // without a media-store query per row.
-        Downloads.init(this)
+        // without a media-store query per row. Opened on its own thread above.
+        downloadsInit.join()
         // After both of the things a check reads: the setting and the record.
         PlaylistSync.init(this)
         // The device's own listening record. Opened here rather than in
@@ -184,28 +219,30 @@ class ZenithApplication : Application(), SingletonImageLoader.Factory, Configura
         // After AppSettings, whose switch decides whether half of it runs.
         ArtistFacts.init(this)
         // One cache directory can only be opened once per process, and
-        // PlaybackService shares this one — so it's opened here, not there.
-        AudioCache.init(this)
-        CanvasCache.init(this)
+        // PlaybackService shares this one — so it's opened here (see
+        // [cacheInit] above), not there.
         // The offscreen WebView that mints a Spotify access token from the
         // listener's own session cookie needs a Context, and nothing in the
         // suspend call chain that reaches it (a track's canvas lookup) has
         // one to hand — see SpotifyToken's doc for why.
         SpotifyToken.init(this)
-        // A sideloaded update is just a new APK over the old one, so app data —
-        // including whatever the old build left in the image cache — survives
-        // it untouched. Wipe that on the first launch of a higher versionCode so
-        // a format change between builds can't serve stale bytes.
+        // A sideloaded update is just a new APK over the old one, so app data
+        // survives it untouched, the image cache included. Coil keeps the raw
+        // bytes the network served, keyed by URL (transformations carry their own
+        // versioned cache keys), so a new build does not make them stale. Wiping
+        // it on every update re-downloaded every cover and artist/album logo; it
+        // is wiped only when AppSettings.IMAGE_CACHE_FORMAT is bumped.
         //
         // The song cache is deliberately *not* wiped here any more. It is the
         // Cached songs folder and what plays offline, and clearing it on every
         // update is what made the whole folder disappear overnight whenever a
         // new build was installed. A build that really does change its keys or
         // its bytes says so through AudioCache's own cache format instead.
-        if (AppSettings.consumeVersionUpdate(BuildConfig.VERSION_CODE)) {
+        if (AppSettings.consumeImageCacheFormat()) {
             SingletonImageLoader.get(this).let { loader ->
                 loader.memoryCache?.clear()
                 loader.diskCache?.clear()
+                com.music.zenith.data.canvas.LogoImageLoader.get(this).diskCache?.clear()
             }
         }
         // Initialize LastFM with saved settings if available
@@ -213,6 +250,7 @@ class ZenithApplication : Application(), SingletonImageLoader.Factory, Configura
         // The public "apps open right now" count; see Presence.
         com.music.zenith.data.presence.AndroidPresence.install(this)
         backgroundInit.join()
+        cacheInit.join()
     }
 
     /**
@@ -242,18 +280,26 @@ class ZenithApplication : Application(), SingletonImageLoader.Factory, Configura
             .addInterceptor { chain ->
                 val response = chain.proceed(chain.request())
                 val type = response.header("Content-Type").orEmpty()
+                // Supabase artwork (artist/album logos) is named by a UUID and never
+                // overwritten, so it stays valid for as long as the server says (a
+                // year). Revalidating it after 30 days only buys a 304 per logo.
+                val sent = chain.request()
+                val immutableArt = sent.url.host.endsWith(".supabase.co") &&
+                    sent.url.encodedPath.contains("/storage/v1/object/public/")
+                val maxAgeSeconds = if (immutableArt) 31_536_000 else 2_592_000
                 if (response.isSuccessful && (type.isEmpty() || type.startsWith("image/"))) {
                     response.newBuilder()
                         .removeHeader("Pragma")
                         .removeHeader("Vary")
                         .removeHeader("Expires")
                         .removeHeader("Age")
-                        .header("Cache-Control", "public, max-age=2592000")
+                        .header("Cache-Control", "public, max-age=$maxAgeSeconds")
                         .build()
                 } else {
                     response
                 }
             }
+            .addInterceptor(com.music.zenith.data.OwnerMedia)
             .build()
     }
 

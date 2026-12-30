@@ -420,18 +420,19 @@ private fun ArtworkPageBackButton(
     val shape = CircleShape
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val useLiquidGlass = LocalLiquidGlassEnabled.current && isGlassSupported()
-    val contentColor = if (useLiquidGlass && !reduceDynamicBlur) {
+    val contentColor = PageChromeAccent.active ?: if (useLiquidGlass && !reduceDynamicBlur) {
         glassContentColor()
     } else {
         MaterialTheme.colorScheme.onSurface
     }
 
-    IconButton(
-        onClick = onClick,
+    Box(
         modifier = modifier
             .glassJelly()
             .size(TOP_CONTROL_SIZE)
-            .then(artworkPageSurface(shape = shape, hazeState = hazeState)),
+            .then(artworkPageSurface(shape = shape, hazeState = hazeState))
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             SfIcons.ArrowBack,
@@ -637,6 +638,8 @@ private fun artworkPageSurface(
     hazeState: HazeState?,
     /** False for a control over page content, where bending what is behind it helps no one. */
     refract: Boolean = true,
+    /** Tint hitam (tema gelap) atau putih (tema terang) di atas kaca. */
+    tinted: Boolean = false,
 ): Modifier {
     val container = MaterialTheme.colorScheme.surface
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
@@ -650,6 +653,13 @@ private fun artworkPageSurface(
                 useLiquidGlass -> Modifier.liquidGlass(
                     shape,
                     refract = refract,
+                    surfaceTint = if (!tinted) {
+                        null
+                    } else if (glassContentColor() == androidx.compose.ui.graphics.Color.White) {
+                        androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.59f)
+                    } else {
+                        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.48f)
+                    },
                     edgeDepth = com.music.zenith.data.settings.GlassBarMetrics.layout.edgeDepth,
                 )
                 reduceDynamicBlur || hazeState == null -> Modifier.background(container)
@@ -663,7 +673,14 @@ private fun artworkPageSurface(
         // also has its refractive highlight, but the navbar retains this edge
         // so these surfaces do as well. Liquid glass memakai rim spekularnya sendiri,
         // tanpa cincin hairline penuh.
-        .then(if (useLiquidGlass) Modifier else Modifier.border(GLASS_EDGE_WIDTH, navEdgeColor(), shape))
+        .then(
+            if (useLiquidGlass) {
+                // Tepi kaca sudah digambar oleh liquidGlass.
+                Modifier
+            } else {
+                Modifier.border(GLASS_EDGE_WIDTH, navEdgeColor(), shape)
+            },
+        )
 }
 
 /**

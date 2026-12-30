@@ -7,6 +7,7 @@ import android.util.Log
 import com.music.zenith.BuildConfig
 import com.music.zenith.data.MonotonicClock
 import com.music.zenith.data.TrackLog
+import com.music.zenith.data.YouTubeAddressFamily
 import android.webkit.CookieManager
 import com.music.zenith.data.innertube.potoken.PoTokenGenerator
 import com.music.zenith.data.innertube.potoken.PoTokenWebView
@@ -47,12 +48,20 @@ object AndroidStreamHooks {
         }
         StreamResolver.maxKbps = { AppSettings.effectiveAudioQuality.maxKbps }
         StreamResolver.premiumAudio = { AppSettings.youtubePremiumAudio.value }
-        InnerTubeXResolver.debugLogging = BuildConfig.DEBUG
+        // Temporary: shows which client profile and token each player ask used.
+        InnerTubeXResolver.debugLogging = true
     }
 
     /** What `InnerTubeXResolver.init(context)` did when it lived in the app. */
     fun initInnerTubeX(context: Context) {
         val app = context.applicationContext
+        // Which networks need YouTube on IPv4, and which network this is.
+        val networkPrefs = app.getSharedPreferences("youtube_network", Context.MODE_PRIVATE)
+        YouTubeAddressFamily.install(object : YouTubeAddressFamily.Store {
+            override fun read(): String? = networkPrefs.getString("ipv4_networks", null)
+            override fun write(value: String) = networkPrefs.edit().putString("ipv4_networks", value).apply()
+        })
+        AndroidNetworkKey.install(app)
         val prefs = app.getSharedPreferences("innertubex_player_config", Context.MODE_PRIVATE)
         // BotGuard PoTokens minted in a hidden WebView; what WEB_REMIX needs for age-restricted tracks.
         val webViewSupported by lazy { runCatching { CookieManager.getInstance() }.isSuccess }

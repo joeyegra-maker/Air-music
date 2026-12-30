@@ -41,8 +41,13 @@ internal class DacFormatConverter(
 ) {
     private val inFrameBytes = BitPerfectPcm.bytesPerSample(encoding) * channels
     private val outFrameBytes = containerBits / 8 * channels
-    private val resampler = if (inputRate != outputRate) Resampler(inputRate, outputRate, channels) else null
+    private val resampling = inputRate != outputRate
     private val frame = DoubleArray(channels)
+
+    /** The Rust filter's handle; 0 when the rate is kept and nothing needs filtering. */
+    private var nativeHandle: Long = if (resampling) openFilter(inputRate, outputRate, channels) else 0L
+    private val nativeIn = DoubleArray(if (resampling) NATIVE_BATCH_FRAMES * channels else 0)
+    private val nativeOut = DoubleArray(if (resampling) NATIVE_BATCH_FRAMES * channels else 0)
 
     /** A fixed seed: dither needs no secrecy, and a repeated track then renders identically. */
     private val random = Random(0)
@@ -53,24 +58,14 @@ internal class DacFormatConverter(
     fun process(input: ByteBuffer, output: ByteBuffer) {
         input.order(BitPerfectPcm.byteOrder(encoding))
         output.order(ByteOrder.LITTLE_ENDIAN)
-        val resampler = resampler
-        if (resampler == null) {
+        if (!resampling) {
             while (input.remaining() >= inFrameBytes && output.remaining() >= outFrameBytes) {
                 readFrame(input)
                 writeFrame(output)
             }
             return
         }
-        while (true) {
-            while (resampler.ready) {
-                if (output.remaining() < outFrameBytes) return
-                resampler.pull(frame)
-                writeFrame(output)
-            }
-            if (input.remaining() < inFrameBytes) return
-            readFrame(input)
-            resampler.push(frame)
-        }
+        processNative(input, output)
     }
 
     /**
@@ -78,28 +73,65 @@ internal class DacFormatConverter(
      * otherwise would cut off the end of the track. Returns true once none are left.
      */
     fun drain(output: ByteBuffer): Boolean {
-        val resampler = resampler ?: return true
+        if (!resampling) return true
         output.order(ByteOrder.LITTLE_ENDIAN)
-        while (!resampler.drained) {
-            while (!resampler.ready) resampler.pushSilence()
-            if (output.remaining() < outFrameBytes) return false
-            resampler.pull(frame)
-            writeFrame(output)
-        }
-        return true
+        return drainNative(output)
     }
 
     fun reset() {
-        resampler?.reset()
+        if (nativeHandle != 0L) NativeResampler.nativeReset(nativeHandle)
+    }
+
+    /** Releases the Rust filter; the converter must not be used afterwards. */
+    fun close() {
+        val handle = nativeHandle
+        nativeHandle = 0L
+        if (handle != 0L) NativeResampler.nativeDestroy(handle)
+    }
+
+    /**
+     * [process] for a rate change, through the Rust filter a batch at a time:
+     * pull while an output frame is ready, then take one more input frame.
+     */
+    private fun processNative(input: ByteBuffer, output: ByteBuffer) {
+        val handle = nativeHandle
+        while (true) {
+            val room = output.remaining() / outFrameBytes
+            val frames = minOf(input.remaining() / inFrameBytes, NATIVE_BATCH_FRAMES)
+            val start = input.position()
+            for (i in 0 until frames * channels) nativeIn[i] = BitPerfectPcm.readNormalized(input, encoding)
+            val packed = NativeResampler.nativeProcess(
+                handle, nativeIn, frames, nativeOut, minOf(room, NATIVE_BATCH_FRAMES),
+            )
+            check(packed >= 0) { "The Rust resampler failed" }
+            val consumed = (packed ushr 32).toInt()
+            val produced = (packed and 0xFFFFFFFFL).toInt()
+            input.position(start + consumed * inFrameBytes)
+            for (i in 0 until produced) writeFrame(output, nativeOut, i * channels)
+            if (consumed == 0 && produced == 0) return
+        }
+    }
+
+    /** [drain] through the Rust filter. */
+    private fun drainNative(output: ByteBuffer): Boolean {
+        val handle = nativeHandle
+        while (true) {
+            val room = minOf(output.remaining() / outFrameBytes, NATIVE_BATCH_FRAMES)
+            val produced = NativeResampler.nativeDrain(handle, nativeOut, room)
+            check(produced >= 0) { "The Rust resampler failed" }
+            for (i in 0 until produced) writeFrame(output, nativeOut, i * channels)
+            if (NativeResampler.nativeDrained(handle)) return true
+            if (produced == 0) return false
+        }
     }
 
     private fun readFrame(input: ByteBuffer) {
         for (channel in 0 until channels) frame[channel] = BitPerfectPcm.readNormalized(input, encoding)
     }
 
-    private fun writeFrame(output: ByteBuffer) {
+    private fun writeFrame(output: ByteBuffer, source: DoubleArray = frame, offset: Int = 0) {
         for (channel in 0 until channels) {
-            val sample = frame[channel]
+            val sample = source[offset + channel]
             val scaled = if (sample == 0.0) 0.0 else sample * scale + random.nextDouble() - random.nextDouble()
             val rounded = floor(scaled + 0.5).coerceIn(-scale, scale - 1)
             BitPerfectPcm.putSample(output, (rounded.toLong() shl leftShift).toInt(), containerBits)
@@ -112,120 +144,55 @@ internal class DacFormatConverter(
      * is centred on each output sample: output frame k is the input at time
      * k / outputRate, with no delay for the sink's clock to account for.
      */
-    private class Resampler(inputRate: Int, outputRate: Int, private val channels: Int) {
-        private val divisor = gcd(inputRate, outputRate)
-        private val upFactor = outputRate / divisor
-        private val downFactor = inputRate / divisor
+    private fun openFilter(inputRate: Int, outputRate: Int, channels: Int): Long {
+        check(NativeResampler.available) { "Converting a rate needs the Rust DSP library" }
+        val divisor = gcd(inputRate, outputRate)
+        val up = outputRate / divisor
+        val down = inputRate / divisor
+        // Input frames either side of an output frame. A lower output rate needs a proportionally longer filter.
+        val halfTaps = ceil(ZERO_CROSSINGS * maxOf(1.0, down.toDouble() / up)).toInt()
+        val handle = NativeResampler.nativeCreate(
+            buildTable(up, down, halfTaps), halfTaps * 2, up, down, halfTaps, channels, HEADROOM,
+        )
+        check(handle != 0L) { "The Rust resampler refused the filter" }
+        return handle
+    }
 
-        /** Input frames either side of an output frame. A lower output rate needs a proportionally longer filter. */
-        private val halfTaps = ceil(ZERO_CROSSINGS * maxOf(1.0, downFactor.toDouble() / upFactor)).toInt()
-        private val taps = halfTaps * 2
-        private val table = buildTable()
-
-        /** Interleaved input; the frames from [start] are the ones the next output reads. */
-        private val history = DoubleArray(taps * 2 * channels)
-        private var filled = 0
-        private var start = 0
-        private var phase = 0
-        private var pushed = 0L
-        private var pulled = 0L
-
-        init {
-            reset()
-        }
-
-        val ready: Boolean get() = start + taps <= filled
-
-        /** Whether every output frame the input so far accounts for has been pulled. */
-        val drained: Boolean
-            get() = pulled >= (pushed * upFactor + downFactor - 1) / downFactor
-
-        fun push(frame: DoubleArray) {
-            pushed++
-            append(frame)
-        }
-
-        fun pushSilence() {
-            makeRoom()
-            history.fill(0.0, filled * channels, (filled + 1) * channels)
-            filled++
-        }
-
-        fun pull(into: DoubleArray) {
-            val row = phase * taps
-            for (channel in 0 until channels) {
-                var sum = 0.0
-                var at = start * channels + channel
-                for (tap in 0 until taps) {
-                    sum += table[row + tap] * history[at]
-                    at += channels
-                }
-                into[channel] = sum * HEADROOM
+    private fun buildTable(up: Int, down: Int, halfTaps: Int): DoubleArray {
+        val taps = halfTaps * 2
+        val result = DoubleArray(up * taps)
+        // In cycles per input sample, below whichever Nyquist is lower.
+        val cutoff = 0.5 * CUTOFF * min(1.0, up.toDouble() / down)
+        val windowDivisor = besselI0(KAISER_BETA)
+        for (row in 0 until up) {
+            val offset = row.toDouble() / up
+            var sum = 0.0
+            for (tap in 0 until taps) {
+                val distance = offset - (tap - (halfTaps - 1))
+                val position = distance / halfTaps
+                val window = besselI0(KAISER_BETA * sqrt(maxOf(0.0, 1 - position * position))) / windowDivisor
+                val value = sinc(2 * cutoff * distance) * window
+                result[row * taps + tap] = value
+                sum += value
             }
-            phase += downFactor
-            start += phase / upFactor
-            phase %= upFactor
-            pulled++
+            // Each phase passes DC at exactly unity.
+            for (tap in 0 until taps) result[row * taps + tap] /= sum
         }
+        return result
+    }
 
-        fun reset() {
-            // The first output is centred on the first input, with silence before it.
-            history.fill(0.0)
-            filled = halfTaps - 1
-            start = 0
-            phase = 0
-            pushed = 0
-            pulled = 0
+    private fun sinc(x: Double): Double = if (x == 0.0) 1.0 else sin(PI * x) / (PI * x)
+
+    private fun besselI0(x: Double): Double {
+        var sum = 1.0
+        var term = 1.0
+        var k = 1
+        while (term > sum * 1e-12) {
+            term *= (x / (2 * k)) * (x / (2 * k))
+            sum += term
+            k++
         }
-
-        private fun append(frame: DoubleArray) {
-            makeRoom()
-            frame.copyInto(history, filled * channels)
-            filled++
-        }
-
-        private fun makeRoom() {
-            if ((filled + 1) * channels <= history.size) return
-            history.copyInto(history, 0, start * channels, filled * channels)
-            filled -= start
-            start = 0
-        }
-
-        private fun buildTable(): DoubleArray {
-            val result = DoubleArray(upFactor * taps)
-            // In cycles per input sample, below whichever Nyquist is lower.
-            val cutoff = 0.5 * CUTOFF * min(1.0, upFactor.toDouble() / downFactor)
-            val windowDivisor = besselI0(KAISER_BETA)
-            for (row in 0 until upFactor) {
-                val offset = row.toDouble() / upFactor
-                var sum = 0.0
-                for (tap in 0 until taps) {
-                    val distance = offset - (tap - (halfTaps - 1))
-                    val position = distance / halfTaps
-                    val window = besselI0(KAISER_BETA * sqrt(maxOf(0.0, 1 - position * position))) / windowDivisor
-                    val value = sinc(2 * cutoff * distance) * window
-                    result[row * taps + tap] = value
-                    sum += value
-                }
-                // Each phase passes DC at exactly unity.
-                for (tap in 0 until taps) result[row * taps + tap] /= sum
-            }
-            return result
-        }
-
-        private fun sinc(x: Double): Double = if (x == 0.0) 1.0 else sin(PI * x) / (PI * x)
-
-        private fun besselI0(x: Double): Double {
-            var sum = 1.0
-            var term = 1.0
-            var k = 1
-            while (term > sum * 1e-12) {
-                term *= (x / (2 * k)) * (x / (2 * k))
-                sum += term
-                k++
-            }
-            return sum
-        }
+        return sum
     }
 
     companion object {
@@ -241,6 +208,9 @@ internal class DacFormatConverter(
         private const val HEADROOM = 0.891
 
         private const val MAX_FILTER_PHASES = 4096
+
+        /** Frames per call into Rust: enough to amortise the JNI hop, small enough to re-read cheaply. */
+        private const val NATIVE_BATCH_FRAMES = 512
 
         /** Whether the ratio is simple enough to tabulate; 44.1 to 48 kHz needs 160 phases. */
         fun canResample(inputRate: Int, outputRate: Int): Boolean =

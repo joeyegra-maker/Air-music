@@ -1,0 +1,3 @@
+[submodule "private/applemusicblur"]
+	path = private/applemusicblur
+	url = https://github.com/rezapranata089-bit/zenith-applemusicblur.git

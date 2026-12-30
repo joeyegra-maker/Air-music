@@ -32,9 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import android.view.KeyEvent
-import android.view.Window
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,8 +51,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.zenith.data.settings.AppSettings
@@ -113,26 +109,6 @@ fun handleDacVolumeKey(event: KeyEvent): Boolean {
         VolumeHud.pulse(direction, atLimit = !DacVolume.step(direction))
     }
     return true
-}
-
-/**
- * [handleDacVolumeKey] for the dialog window this is composed in: the full
- * player and any other sheet that takes focus away from the activity.
- */
-@Composable
-fun DacVolumeKeys() {
-    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
-    DisposableEffect(window) {
-        val original = window.callback
-        val intercepting = object : Window.Callback by original {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-                handleDacVolumeKey(event) || original.dispatchKeyEvent(event)
-        }
-        window.callback = intercepting
-        onDispose {
-            if (window.callback === intercepting) window.callback = original
-        }
-    }
 }
 
 private const val HIDE_AFTER_MS = 1500L

@@ -3,7 +3,7 @@ run-name: "▒▒▒▒"
 
 on:
   push:
-    branches: [main, master, dev]
+    branches: [main, master, 'dev*']
     tags: ['v*']
   workflow_dispatch:
 
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    if: ${{ !contains(github.event.head_commit.message, '[no build]') }}
+    if: ${{ github.repository == 'rezapranata089-bit/Zenith' && !contains(github.event.head_commit.message, '[no build]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
@@ -23,11 +23,14 @@ jobs:
       CCACHE_MAXSIZE: 1G
       CCACHE_COMPRESS: "1"
       CCACHE_COMPILERCHECK: content
+      MAPPING_PUSH_TOKEN: ${{ secrets.MAPPING_PUSH_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           lfs: true
+          token: ${{ secrets.PRIVATE_MODULE_TOKEN || github.token }}
+          submodules: ${{ secrets.PRIVATE_MODULE_TOKEN != '' && 'recursive' || 'false' }}
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -85,6 +88,28 @@ jobs:
           printf 'storeFile=keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$STORE_PASS" "$ALIAS" "$KEY_PASS" > keystore.properties
 
+      - name: Setup Rust (DSP core)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
+            native/zenith_dsp/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('native/zenith_dsp/Cargo.toml') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Install cargo-ndk
+        run: |
+          command -v cargo-ndk >/dev/null || cargo install cargo-ndk --locked
+          echo "ANDROID_NDK_HOME=/usr/local/lib/android/sdk/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
       - name: Build release APK
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
@@ -98,8 +123,13 @@ jobs:
           set -o pipefail
           chmod +x gradlew
           # Ulangi sampai 3 kali: unduhan dependensi native (libusb) kadang gagal sementara.
+          # Tag rilis (v*) bangun semua ABI; build dev (owner only) cukup arm64.
+          ABI_ARGS=""
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then
+            ABI_ARGS="-Parm64Only=true"
+          fi
           n=0
-          until ./gradlew :app:assembleProdRelease --parallel --build-cache --stacktrace \
+          until ./gradlew :app:assembleProdRelease $ABI_ARGS --parallel --build-cache --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" 2>&1 | tee build-full.log; do
             n=$((n + 1))
             if [ "$n" -ge 3 ]; then
@@ -135,9 +165,50 @@ jobs:
           else
             VER="build-$GITHUB_RUN_NUMBER"
           fi
+          echo "VER=$VER" >> "$GITHUB_ENV"
           mkdir -p dist
-          cp app/build/outputs/apk/prod/release/*.apk "dist/Zenith-${VER}.apk"
+          for f in app/build/outputs/apk/prod/release/*.apk; do
+            case "$(basename "$f")" in
+              *universal*)    cp "$f" "dist/Zenith-${VER}.apk" ;;
+              *arm64-v8a*)    cp "$f" "dist/Zenith-${VER}_arm64-v8a.apk" ;;
+              *armeabi-v7a*)  cp "$f" "dist/Zenith-${VER}_armeabi-v7a.apk" ;;
+            esac
+          done
           ls -lh dist
+
+      - name: Push mapping.txt to private module
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.MAPPING_PUSH_TOKEN != '' }}
+        run: |
+          MAPPING_FILE="app/build/outputs/mapping/prodRelease/mapping.txt"
+          if [ ! -f "$MAPPING_FILE" ]; then
+            echo "Tidak ada mapping.txt, lewati."
+            exit 0
+          fi
+          REPO="https://x-access-token:${MAPPING_PUSH_TOKEN}@github.com/rezapranata089-bit/zenith-applemusicblur.git"
+          # Branch "mapping" terpisah supaya main tidak berubah oleh CI.
+          git clone --depth 1 --branch mapping "$REPO" mapping-repo || {
+            git clone --depth 1 "$REPO" mapping-repo
+            git -C mapping-repo checkout --orphan mapping
+            git -C mapping-repo rm -rf -q .
+          }
+          mkdir -p mapping-repo/mapping
+          gzip -9 -c "$MAPPING_FILE" > "mapping-repo/mapping/${VER}.txt.gz"
+          ls -lh "mapping-repo/mapping/${VER}.txt.gz"
+          cd mapping-repo
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add "mapping/${VER}.txt.gz"
+          git commit -m "chore: add mapping for ${VER}" || echo "Tidak ada perubahan untuk di-commit."
+          git push origin HEAD:mapping
+
+      - name: Upload mapping.txt (fallback, public artifact)
+        if: ${{ startsWith(github.ref, 'refs/tags/') && env.MAPPING_PUSH_TOKEN == '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mapping-${{ env.VER }}
+          path: app/build/outputs/mapping/prodRelease/mapping.txt
+          if-no-files-found: warn
+          retention-days: 365
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')

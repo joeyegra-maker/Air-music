@@ -166,17 +166,47 @@ object MusicVideoEngine {
     /** Shows [videoId]'s picture over [audioId]'s audio, which keeps playing untouched. Main thread. */
     fun showPictureOver(audioId: String, videoId: String) {
         if (audioId == videoId) return
+        TrackLog.d(TAG, "video: showing picture of $videoId over $audioId", about = audioId)
         noPicture -= videoId
+        // A new request gets every client and quality again, not the last failure's leftovers.
+        refused.remove(videoId)
+        stepDown.remove(videoId)
         _companions.update { it + (audioId to videoId) }
         prefetchNext = true
+        keepShowing = true
         refresh()
     }
 
     /** Takes the picture away: the song is back on its cover. Main thread. */
     fun hidePictureOver(audioId: String) {
         if (audioId !in _companions.value) return
+        keepShowing = false
         _companions.update { it - audioId }
         refresh()
+    }
+
+    /** On while the listener's last choice was the picture. */
+    private var keepShowing = false
+    private var carryJob: Job? = null
+
+    /** Shows the next song's video too, when "keep video mode" is on. */
+    private fun carryOver(mediaItem: MediaItem?) {
+        carryJob?.cancel()
+        if (!keepShowing || !AppSettings.keepVideoMode.value) return
+        val song = mediaItem?.toSong() ?: return
+        if (song.isVideo || song.localUri != null) return
+        carryJob = scope.launch {
+            try {
+                val video = YtMusicRepository.resolveVideo(song) ?: return@launch
+                // The choice or the song may have changed while looking it up.
+                if (!keepShowing || controller?.currentMediaItem?.mediaId != song.videoId) return@launch
+                showPictureOver(song.videoId, video.videoId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TrackLog.w(TAG, "video: could not carry over ($e)", about = song.videoId)
+            }
+        }
     }
 
     /** A video that can't be shown no longer holds the player in video mode. */
@@ -254,6 +284,7 @@ object MusicVideoEngine {
             }
             refresh()
             prefetchFor(mediaItem)
+            carryOver(mediaItem)
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _playing.value = isPlaying
@@ -469,6 +500,43 @@ object MusicVideoEngine {
      */
     private suspend fun resolve(videoId: String, cap: Int): InnerTubeXResolver.VideoStream? {
         val skip = refused[videoId].orEmpty().toSet()
+        return try {
+            resolveFromCatalog(videoId, cap) ?: fallbackClientPicture(videoId, cap, skip)
+        } catch (e: StreamResolveException) {
+            fallbackClientPicture(videoId, cap, skip) ?: throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            TrackLog.w(TAG, "video: catalog ask failed: ${e.message}", about = videoId)
+            fallbackClientPicture(videoId, cap, skip) ?: throw e
+        }
+    }
+
+    /**
+     * The catalog's video clients can all come back empty or refused (WEB_REMIX
+     * 403s its video URLs while the rest answer without a stream); the anonymous
+     * visionOS client, which the audio already relies on, gets the last turn.
+     */
+    private suspend fun fallbackClientPicture(
+        videoId: String,
+        cap: Int,
+        skip: Set<String>,
+    ): InnerTubeXResolver.VideoStream? {
+        TrackLog.w(TAG, "video: catalog gave no usable picture; asking ${InnerTubeXResolver.VISIONOS_CLIENT}", about = videoId)
+        return try {
+            withContext(Dispatchers.IO) {
+                InnerTubeXResolver.extractVideo(videoId, cap, skip, client = InnerTubeXResolver.VISIONOS_CLIENT)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            TrackLog.w(TAG, "video: ${InnerTubeXResolver.VISIONOS_CLIENT} found no picture: ${e.message}", about = videoId)
+            null
+        }
+    }
+
+    private suspend fun resolveFromCatalog(videoId: String, cap: Int): InnerTubeXResolver.VideoStream? {
+        val skip = refused[videoId].orEmpty().toSet()
         if (videoId !in ageGated) {
             val plain = try {
                 withContext(Dispatchers.IO) { InnerTubeXResolver.extractVideo(videoId, cap, skip) }
@@ -516,7 +584,9 @@ object MusicVideoEngine {
             }
             if (loadedId != videoId) return@launch
             // A catalogue track's "video" is its cover held still; nothing to show.
-            if (stream == null || stream.aspect < MIN_VIDEO_ASPECT) {
+            // An aspect of 0 means the size was not reported, not that it is a still cover.
+            if (stream == null || (stream.aspect > 0f && stream.aspect < MIN_VIDEO_ASPECT)) {
+                TrackLog.w(TAG, "video: rejected picture (${stream?.width}x${stream?.height})", about = videoId)
                 noPicture += videoId
                 forgetCompanion(videoId)
                 loadedId = null

@@ -33,6 +33,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.music.zenith.ui.components.menuAnchor
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.scaleIn
@@ -63,7 +64,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Headphones
@@ -75,7 +75,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
@@ -100,7 +99,6 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.vectorResource
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -120,10 +118,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.zenith.ui.components.LINE_FADE
+import com.music.zenith.ui.components.popupInk
 import com.music.zenith.ui.graphics.fadingEdges
 import com.music.zenith.ui.haptics.Haptic
 import com.music.zenith.ui.haptics.rememberHaptics
 import com.music.zenith.ui.icons.ZenithIcons
+import com.music.zenith.ui.icons.SpeakerMutedEndIcon
+import com.music.zenith.ui.icons.SpeakerLoudEndIcon
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.zenith.data.NerdStats
 import com.music.zenith.data.listentogether.PartyMember
@@ -276,8 +277,14 @@ internal fun PlayerScrubber(
     transitionWindow: ClosedFloatingPointRange<Float>?,
     onScrub: (Float) -> Unit,
     onScrubFinished: () -> Unit,
+    /** Live stream: the bar sits full and untouchable, and the times are hidden. */
+    live: Boolean = false,
     centerLabel: @Composable BoxScope.() -> Unit = {},
 ) {
+    if (live) {
+        LiveBar()
+        return
+    }
     val shown = shown()
     // Held as a State and read only inside the bar's draw: the blend republishes
     // every fade tick, and collecting it by value here would recompose the
@@ -289,13 +296,20 @@ internal fun PlayerScrubber(
     val mixPulse = rememberMixPulse({ mixBlend.value }, enabled = !reduceAnimation)
     Column(Modifier.fillMaxWidth()) {
         ThinSlider(
-            value = shown,
+            value = if (live) 1f else shown,
             onValueChange = onScrub,
             onValueChangeFinished = onScrubFinished,
+            enabled = !live,
             loading = loading,
             mixing = mixing,
             mixPulse = mixPulse,
             transitionWindow = transitionWindow,
+            // Nilai Apple Music: track #2EFFFFFF, isi #54FFFFFF, ditekan #F0FFFFFF, ADD.
+            additive = true,
+            activeColor = Color.White.copy(alpha = 0.33f),
+            inactiveColor = Color.White.copy(alpha = 0.18f),
+            markerColor = Color.White.copy(alpha = 0.26f),
+            pressedActiveColor = Color.White.copy(alpha = 0.94f),
         )
         Box(
             modifier = Modifier
@@ -305,18 +319,20 @@ internal fun PlayerScrubber(
                 .offset(y = (-2).dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().plusLighter()
+                    .graphicsLayer { alpha = if (live) 0f else 1f },
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                // Putih transparan dengan blend ADD di atas warna cover.
                 Text(
-                    text = formatTime((shown * durationMs).toLong()),
+                    text = if (live) "0:00" else formatTime((shown * durationMs).toLong()),
                     style = MaterialTheme.typography.labelMedium,
-                    color = LocalPlayerTint.current.copy(alpha = 0.55f),
+                    color = Color.White.copy(alpha = 0.18f),
                 )
                 Text(
-                    text = "-" + formatTime(durationMs - (shown * durationMs).toLong()),
+                    text = if (live) "-0:00" else "-" + formatTime(durationMs - (shown * durationMs).toLong()),
                     style = MaterialTheme.typography.labelMedium,
-                    color = LocalPlayerTint.current.copy(alpha = 0.55f),
+                    color = Color.White.copy(alpha = 0.18f),
                 )
             }
             // Pinned to the box's own centre rather than squeezed into the gap
@@ -566,7 +582,14 @@ internal fun TransportRow(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     compact: Boolean = false,
+    live: Boolean = false,
+    /** Set for a radio episode: jumps by this many milliseconds. */
+    onSeekBy: ((Long) -> Unit)? = null,
 ) {
+    if (live || onSeekBy != null) {
+        RadioTransport(isPlaying, onPlayPause, onSeekBy, compact)
+        return
+    }
     val playSize = if (compact) 58.dp else 78.dp
     val playTouch = if (compact) 76.dp else 84.dp
     val skipSize = if (compact) 44.dp else PLAYER_SKIP_ICON_SIZE
@@ -645,26 +668,34 @@ internal fun VolumeRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            Icons.AutoMirrored.Rounded.VolumeDown,
+            SpeakerMutedEndIcon,
             contentDescription = null,
-            tint = LocalPlayerTint.current.copy(alpha = 0.5f),
-            modifier = Modifier.size(20.dp),
+            tint = Color.White.copy(alpha = 0.33f),
+            modifier = Modifier.size(18.dp).plusLighter(),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         ThinSlider(
             value = value(),
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,
-            idleHeight = 3.dp,
-            activeHeight = 6.dp,
+            idleHeight = 7.dp,
+            activeHeight = 12.dp,
+            touchHeight = VOLUME_ROW_HEIGHT,
+            fluid = true,
+            // Nilai sama dengan seekbar: putih transparan, blend ADD di atas warna cover.
+            additive = true,
+            activeColor = Color.White.copy(alpha = 0.33f),
+            inactiveColor = Color.White.copy(alpha = 0.18f),
+            markerColor = Color.White.copy(alpha = 0.26f),
+            pressedActiveColor = Color.White.copy(alpha = 0.94f),
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Icon(
-            Icons.AutoMirrored.Rounded.VolumeUp,
+            SpeakerLoudEndIcon,
             contentDescription = null,
-            tint = LocalPlayerTint.current.copy(alpha = 0.5f),
-            modifier = Modifier.size(20.dp),
+            tint = Color.White.copy(alpha = 0.33f),
+            modifier = Modifier.size(18.dp).plusLighter(),
         )
     }
 }
@@ -692,6 +723,8 @@ internal fun PlayerActionRow(
     onListenTogether: () -> Unit,
     /** Opens [ListenTogetherMembersSheet] rather than settings directly. */
     onOpenListenTogetherMembers: () -> Unit,
+    /** Off: the lyrics glyph stays but is pale and ignores taps. */
+    lyricsEnabled: Boolean = true,
 ) {
     val showPartyButton by PlayerSettings.showListenTogetherButton.collectAsStateWithLifecycle()
     val inParty = rememberPartyBadge().inParty
@@ -713,9 +746,15 @@ internal fun PlayerActionRow(
         // hold still as they swap. A lone output glyph is spaced as though the
         // two-up capsule held it — closer in, without crowding — and they part
         // again as the queue opens to make room.
-        val edgeInset = ((maxWidth - BOTTOM_ACTION_SIZE * 2 - pillWidth(3)) / 4).coerceAtLeast(0.dp)
+        // The landscape player pins the outer glyphs to the column's edges.
+        val wide = LocalWideActionRow.current
+        val edgeInset = if (wide) {
+            0.dp
+        } else {
+            ((maxWidth - BOTTOM_ACTION_SIZE * 2 - pillWidth(3)) / 4).coerceAtLeast(0.dp)
+        }
         val compactInset = ((maxWidth - BOTTOM_ACTION_SIZE * 2 - pillWidth(2)) / 4 + 3.dp).coerceAtLeast(0.dp)
-        val closeIn = compactInset - edgeInset
+        val closeIn = if (wide) 0.dp else compactInset - edgeInset
         // Held as State and read only in the glyphs' placement, so the slide
         // re-places two glyphs a frame rather than recomposing and remeasuring
         // the row — the capsule's own animation included — on every one.
@@ -741,6 +780,7 @@ internal fun PlayerActionRow(
                     // opening either closes the other; lit to say which is up.
                     onClick = onToggleLyrics,
                     highlighted = lyricsOpen,
+                    enabled = lyricsEnabled,
                 )
             }
             // Shuffle, repeat and AutoPlay now live under the current song in
@@ -757,7 +797,12 @@ internal fun PlayerActionRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.Offscreen
+                            // Layer luar harus ikut Plus, kalau tidak glyph di dalamnya
+                            // dikomposit biasa dan efeknya hilang.
+                            blendMode = BlendMode.Plus
+                        }
                         .drawWithContent {
                             drawContent()
                             val v = badgeVisibility
@@ -819,7 +864,7 @@ internal fun CircleGlyph(
     popOnActive: Boolean = false,
 ) {
     val haptics = rememberHaptics()
-    val ringColor = LocalPlayerTint.current
+    val ringColor = Color.White
     val pop = remember { Animatable(1f) }
     val tilt = remember { Animatable(0f) }
     val burst = remember { Animatable(0f) }
@@ -883,7 +928,7 @@ internal fun CircleGlyph(
             Icon(
                 imageVector = glyph,
                 contentDescription = contentDescription,
-                tint = LocalPlayerTint.current,
+                tint = Color.White,
                 modifier = Modifier
                     .size(26.dp)
                     .graphicsLayer {
@@ -1064,6 +1109,20 @@ private val PILL_OUTPUT_WIDE_SIZE = 22.dp
 /** Watch is drawn the full height of its box. */
 private val PILL_OUTPUT_TALL_SIZE = 17.dp
 
+/** Ukuran akhir di layar, disetarakan secara optik dengan ikon lirik dan antrean. */
+private val PILL_OUTPUT_HEADPHONES_SIZE = 27.dp
+private val PILL_OUTPUT_BUDS_SIZE = 28.dp
+
+/** Membatalkan pembesaran BOTTOM_ICON_SIZE / PILL_OUTPUT_SIZE (26/23) saat glyph berdiri sendiri. */
+private const val PILL_OUTPUT_EXACT_STANDALONE_SCALE = 23f / 26f
+
+/**
+ * Glyph earbuds hanya mengisi sekitar separuh tinggi kotaknya, jadi saat berdiri
+ * sendiri ia tampak lebih kecil dari ikon lirik dan antrean. Skala ini
+ * membesarkannya (kotak sekitar 34dp) supaya massa visualnya setara.
+ */
+private const val PILL_OUTPUT_BUDS_STANDALONE_SCALE = 1.07f
+
 /** What a segment's glyph is drawn at when it has no optical quirk to correct. */
 private val PILL_ICON_SIZE = 24.dp
 
@@ -1086,6 +1145,7 @@ private fun Pill(
 ) {
     Row(
         modifier = modifier
+            .plusLighter()
             .height(BOTTOM_ACTION_SIZE)
             .clip(CircleShape)
             .background(LocalPlayerTint.current.copy(alpha = 0.12f))
@@ -1138,7 +1198,7 @@ private fun OutputPartyPill(
     if (!shown && !badge.inParty) {
         BottomGlyph(
             icon = output.icon,
-            iconSize = output.size * (BOTTOM_ICON_SIZE / PILL_OUTPUT_SIZE),
+            iconSize = output.size * (BOTTOM_ICON_SIZE / PILL_OUTPUT_SIZE) * output.standaloneScale,
             fluidPress = true,
             contentDescription = stringResource(Res.string.audio_output),
             onClick = onOutput,
@@ -1198,16 +1258,19 @@ private fun rememberOutputGlyph(): OutputGlyph {
             // No active row is the phone too — the caption under the pill
             // says "This phone" in the same case. Cast rather than a phone:
             // on the phone itself the button's job is to send it elsewhere.
-            null, AudioOutputKind.PHONE -> OutputGlyph(vectorResource(Res.drawable.ic_output_airplay))
+            null, AudioOutputKind.PHONE -> OutputGlyph(
+                vectorResource(Res.drawable.ic_output_flamingo_airplay),
+                standaloneScale = PILL_OUTPUT_AIRPLAY_STANDALONE_SCALE,
+            )
             AudioOutputKind.BLUETOOTH -> when (active.form) {
-                BluetoothForm.BUDS -> OutputGlyph(vectorResource(Res.drawable.ic_output_buds))
+                BluetoothForm.BUDS -> OutputGlyph(vectorResource(Res.drawable.ic_output_buds), PILL_OUTPUT_BUDS_SIZE, PILL_OUTPUT_BUDS_STANDALONE_SCALE)
                 BluetoothForm.SPEAKER -> OutputGlyph(vectorResource(Res.drawable.ic_output_speaker))
                 BluetoothForm.CAR -> OutputGlyph(Icons.Rounded.DirectionsCar)
                 // Headphones doubles as the neutral "some audio device" glyph:
                 // a device that won't say what it is gets that, not a guess.
-                BluetoothForm.HEADPHONES, BluetoothForm.UNKNOWN -> OutputGlyph(Icons.Rounded.Headphones)
+                BluetoothForm.HEADPHONES, BluetoothForm.UNKNOWN -> OutputGlyph(Icons.Rounded.Headphones, PILL_OUTPUT_HEADPHONES_SIZE, PILL_OUTPUT_EXACT_STANDALONE_SCALE)
             }
-            AudioOutputKind.WIRED, AudioOutputKind.USB -> OutputGlyph(Icons.Rounded.Headphones)
+            AudioOutputKind.WIRED, AudioOutputKind.USB -> OutputGlyph(Icons.Rounded.Headphones, PILL_OUTPUT_HEADPHONES_SIZE, PILL_OUTPUT_EXACT_STANDALONE_SCALE)
             AudioOutputKind.HDMI -> OutputGlyph(Icons.Rounded.Tv, PILL_OUTPUT_WIDE_SIZE)
             AudioOutputKind.OTHER -> OutputGlyph(vectorResource(Res.drawable.ic_output_speaker))
         }
@@ -1215,7 +1278,15 @@ private fun rememberOutputGlyph(): OutputGlyph {
 }
 
 /** An output glyph and the size that makes it match the others — see [PILL_OUTPUT_SIZE]. */
-private data class OutputGlyph(val icon: ImageVector, val size: Dp = PILL_OUTPUT_SIZE)
+private data class OutputGlyph(
+    val icon: ImageVector,
+    val size: Dp = PILL_OUTPUT_SIZE,
+    /** Pengecil optik saat glyph berdiri sendiri di baris bawah (sejajar ikon lirik dan antrean). */
+    val standaloneScale: Float = 1f,
+)
+
+/** Glyph AirPlay mengisi hampir seluruh kotaknya; berdiri sendiri ia tampak lebih besar dari lirik/antrean. */
+private const val PILL_OUTPUT_AIRPLAY_STANDALONE_SCALE = 0.8f
 
 /**
  * One control inside a [Pill] — [BottomGlyph]'s twin, squared off.
@@ -1268,7 +1339,8 @@ private fun PillSegment(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        val tint = tintOverride ?: LocalPlayerTint.current.copy(alpha = if (highlighted) 1f else 0.75f)
+        val tint = tintOverride
+            ?: if (highlighted) LocalPlayerTint.current else Color.White.copy(alpha = 0.45f)
         Crossfade(
             targetState = loading,
             animationSpec = tween(durationMillis = 200),
@@ -1385,16 +1457,19 @@ private fun QueueModeBadges(
     modifier: Modifier = Modifier,
 ) {
     if (visibility <= 0.001f) return
-    val tint = LocalPlayerTint.current
+    // Same white and additive blend as the queue glyph underneath.
+    val tint = Color.White.copy(alpha = 0.45f)
     Row(
         modifier = modifier
             .graphicsLayer {
                 alpha = visibility
                 scaleX = 0.6f + 0.4f * visibility
                 scaleY = 0.6f + 0.4f * visibility
+                compositingStrategy = CompositingStrategy.Offscreen
+                blendMode = BlendMode.Plus
             }
             .clip(CircleShape)
-            .background(tint.copy(alpha = 0.34f))
+            .background(Color.White.copy(alpha = 0.16f))
             .size(22.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -1428,6 +1503,8 @@ private fun BottomGlyph(
     label: String? = null,
     fluidPress: Boolean = false,
     iconSize: Dp = BOTTOM_ICON_SIZE,
+    /** Off: drawn pale and no longer clickable. */
+    enabled: Boolean = true,
     /**
      * Shortest gap between taps that both reach [onClick]. A tap inside the
      * window of the last one is dropped whole — haptic included, so a swallowed
@@ -1457,7 +1534,10 @@ private fun BottomGlyph(
             .then(
                 if (highlighted) {
                     Modifier
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.Offscreen
+                            blendMode = BlendMode.Plus
+                        }
                         .drawWithContent {
                             drawContent()
                             val side = BOTTOM_ACTIVE_TILE_SIZE.toPx()
@@ -1471,12 +1551,13 @@ private fun BottomGlyph(
                             )
                         }
                 } else {
-                    Modifier
+                    Modifier.plusLighter()
                 },
             )
             .clickable(
                 interactionSource = interaction,
                 indication = null,
+                enabled = enabled,
             ) {
                 val now = uptimeMillis()
                 if (now - lastTap.longValue >= tapWindowMs) {
@@ -1488,7 +1569,9 @@ private fun BottomGlyph(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        val tint = tintOverride ?: LocalPlayerTint.current.copy(alpha = if (highlighted) 1f else 0.75f)
+        val baseTint = tintOverride
+            ?: if (highlighted) LocalPlayerTint.current else Color.White.copy(alpha = 0.45f)
+        val tint = if (enabled) baseTint else baseTint.copy(alpha = 0.18f)
         if (icon != null) {
             Icon(
                 imageVector = icon,
@@ -1540,18 +1623,28 @@ private fun Modifier.fluidPress(source: MutableInteractionSource): Modifier {
         }
 }
 
-/** A credit that links somewhere, when [browseId] is known. */
-internal fun Modifier.opensPage(browseId: String?, onOpen: (String) -> Unit): Modifier =
-    if (browseId == null) {
+/** True selama popup "Open artist / Open album" tampil; canvas ditahan selama itu. */
+var artistPopupOpen by mutableStateOf(false)
+
+/** The song title: opens the same popup as tapping the lead artist's name. */
+@Composable
+internal fun Modifier.opensArtistPopup(
+    credit: ArtistCredit?,
+    onOpenArtist: (browseId: String?, name: String) -> Unit,
+): Modifier =
+    if (credit == null) {
         this
     } else {
-        clip(LinkPressShape).clickable { onOpen(browseId) }
+        clip(LinkPressShape)
+            // Mencatat posisi judul supaya popup tergantung di atasnya.
+            .menuAnchor(hideWhileOpen = false)
+            .clickable { onOpenArtist(credit.browseId, credit.name) }
     }
 
 /**
  * The press shape of anything in the player that links somewhere.
  *
- * Shared with [opensPage] so a credited name inside the artist line and a whole
+ * Shared with [opensArtistPopup] so a credited name inside the artist line and a whole
  * title row above it answer a finger the same way, rather than one drawing a
  * rounded ripple and the other a square one.
  */
@@ -1592,7 +1685,8 @@ internal const val MARQUEE_ARTIST_STAGGER_MS = 3_000L
  * A line too long for its width fades out at its end rather than stopping at
  * a hard edge, as Apple's does, and once it is crawling at its start too — see
  * [marqueeFade]. [leading] and [trailing] sit either side of the line,
- * outside the crawl — the explicit badge goes before the title.
+ * outside the crawl. [badge] is different: it is drawn after every copy of the
+ * line, so the explicit badge travels with a title that crawls.
  *
  * With [enabled] false the line holds still at its start — no copies, no
  * animation, nothing left running off screen — and only fades at its end.
@@ -1607,6 +1701,12 @@ internal fun MarqueeText(
     startDelayMillis: Long = 0L,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    /** Drawn after each copy of the line, so it moves with the title when that crawls. */
+    badge: (@Composable () -> Unit)? = null,
+    /** The [badge]'s width, needed up front to tell whether title and badge together overflow. */
+    badgeWidth: Dp = 0.dp,
+    /** Badge di depan setiap salinan judul, bukan di belakangnya. */
+    badgeLeading: Boolean = false,
     onOverflowChange: (Boolean) -> Unit = {},
     // Room the parent has given this line to its left, out to the screen's edge:
     // the line rests this far in, and crawls and fades out across it.
@@ -1628,14 +1728,16 @@ internal fun MarqueeText(
             val layout = remember(text, style, maxWidthPx) {
                 textMeasurer.measure(text = text, style = style, maxLines = 1, softWrap = false)
             }
-            val overflowing = layout.size.width > maxWidthPx
+            val badgePx = if (badge != null) with(density) { (badgeWidth + 6.dp).roundToPx() } else 0
+            val contentWidth = layout.size.width + badgePx
+            val overflowing = contentWidth > maxWidthPx
             val crawls = enabled && overflowing
             LaunchedEffect(crawls) { onOverflowChange(crawls) }
 
             // One whole copy plus the gap behind it: that is the distance at
             // which the second copy is sitting exactly where the first was.
             val travelPx = if (crawls) {
-                layout.size.width + with(density) { MARQUEE_GAP.roundToPx() }
+                contentWidth + with(density) { MARQUEE_GAP.roundToPx() }
             } else {
                 0
             }
@@ -1669,10 +1771,26 @@ internal fun MarqueeText(
                     .offset { IntOffset(offsetX.value.roundToInt(), 0) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (badge != null && badgeLeading) {
+                    badge()
+                    Spacer(Modifier.width(6.dp))
+                }
                 MarqueeLine(text = text, style = style, color = color)
+                if (badge != null && !badgeLeading) {
+                    Spacer(Modifier.width(6.dp))
+                    badge()
+                }
                 if (crawls) {
                     Spacer(Modifier.width(MARQUEE_GAP))
+                    if (badge != null && badgeLeading) {
+                        badge()
+                        Spacer(Modifier.width(6.dp))
+                    }
                     MarqueeLine(text = text, style = style, color = color)
+                    if (badge != null && !badgeLeading) {
+                        Spacer(Modifier.width(6.dp))
+                        badge()
+                    }
                 }
             }
         }
@@ -1846,6 +1964,8 @@ private fun CreditLine(
                     // The same shape a whole linked row presses with, so a name
                     // answers a finger the way the title above it does.
                     .clip(LinkPressShape)
+                    // Mencatat posisi nama supaya popup "Open artist" tergantung di atasnya.
+                    .menuAnchor(hideWhileOpen = false)
                     // Tappable even with no channel behind it. YouTube links the
                     // credited artists inconsistently — the same album leaves
                     // one name linked and another not — so a name without an id
@@ -1972,7 +2092,7 @@ private fun LosslessOrStats(
         // and is a chip that opens the stream details card when tapped.
         nerdStats?.isHiQuality == true && nerdStats.isJioSaavn() -> LosslessLabel(
             text = "JioSaavn",
-            animated = false,
+            animated = true,
             iconPainter = painterResource(Res.drawable.ic_jiosaavn),
             iconSize = 13.dp,
             chip = true,
@@ -1981,10 +2101,13 @@ private fun LosslessOrStats(
         )
         nerdStats?.isHiQuality == true -> LosslessLabel(
             text = stringResource(Res.string.high_quality),
-            animated = false,
+            animated = true,
             iconPainter = rememberVectorPainter(Icons.Rounded.Headphones),
             // A Material glyph's own size is 24dp; the badge's are drawn small.
             iconSize = 13.dp,
+            // Sits in a chip like Lossless; a tap opens the stream details.
+            chip = true,
+            detail = nerdStats,
             modifier = modifier,
         )
         // Fallback: no quality badge applies, but Atmos is switched on in
@@ -2070,7 +2193,7 @@ private fun LosslessLabel(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = LocalPlayerTint.current.copy(alpha = if (animated) 0.7f else 0.45f)
+        val tint = Color.White
         // At the drawable's own size — the wave is wide, the double-D
         // nearly square, and one box squashed one of them.
         Icon(
@@ -2089,7 +2212,7 @@ private fun LosslessLabel(
                     fontWeight = FontWeight.Medium,
                     fontSize = (MaterialTheme.typography.labelMedium.fontSize.value + BADGE_SIZE_BUMP).sp,
                 ),
-                color = LocalPlayerTint.current.copy(alpha = 0.45f),
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -2253,7 +2376,7 @@ internal fun QualityDetailPopup(
         state.progress = 0f
     }
     val detailShown = latest?.let {
-        it.isLossless || it.isDolbyAtmos || (it.isHiQuality && it.isJioSaavn())
+        it.isLossless || it.isDolbyAtmos || it.isHiQuality
     } == true
     LaunchedEffect(detailShown) {
         if (!detailShown) dismiss()
@@ -2281,25 +2404,26 @@ internal fun QualityDetailPopup(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ShimmerIcon(
-                    painter = painterResource(
-                        when {
-                            stats.isLossless -> Res.drawable.ic_lossless
-                            stats.isDolbyAtmos -> Res.drawable.ic_dolby_atmos
-                            else -> Res.drawable.ic_jiosaavn
-                        },
-                    ),
+                    painter = when {
+                        stats.isLossless -> painterResource(Res.drawable.ic_lossless)
+                        stats.isDolbyAtmos -> painterResource(Res.drawable.ic_dolby_atmos)
+                        stats.isJioSaavn() -> painterResource(Res.drawable.ic_jiosaavn)
+                        else -> rememberVectorPainter(Icons.Rounded.Headphones)
+                    },
                     modifier = when {
                         stats.isLossless -> Modifier.size(width = 46.dp, height = 25.dp)
                         // The double-D is 13x9 in its own units.
                         stats.isDolbyAtmos -> Modifier.size(width = 26.dp, height = 18.dp)
-                        else -> Modifier.size(26.dp)
+                        stats.isJioSaavn() -> Modifier.size(26.dp)
+                        else -> Modifier.size(24.dp)
                     },
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = when {
                         stats.isDolbyAtmos -> "Dolby Atmos"
-                        !stats.isLossless -> "JioSaavn"
+                        !stats.isLossless ->
+                            if (stats.isJioSaavn()) "JioSaavn" else stringResource(Res.string.high_quality)
                         stats.isHiRes -> stringResource(Res.string.hi_res_lossless)
                         else -> stringResource(Res.string.lossless)
                     },
@@ -2308,7 +2432,7 @@ internal fun QualityDetailPopup(
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-0.2).sp,
                     ),
-                    color = Color.White,
+                    color = popupInk(),
                     maxLines = 1,
                 )
             }
@@ -2321,7 +2445,7 @@ internal fun QualityDetailPopup(
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                 ),
-                color = Color.White.copy(alpha = 0.7f),
+                color = popupInk().copy(alpha = 0.7f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -2338,7 +2462,7 @@ internal fun QualityDetailPopup(
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp)
                         .height(0.5.dp)
-                        .background(Color.White.copy(alpha = 0.10f)),
+                        .background(popupInk().copy(alpha = 0.10f)),
                 )
             }
             Row(
@@ -2352,7 +2476,7 @@ internal fun QualityDetailPopup(
                 Text(
                     text = row.label,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = popupInk().copy(alpha = 0.6f),
                     maxLines = 1,
                 )
                 Spacer(Modifier.width(12.dp))
@@ -2361,7 +2485,7 @@ internal fun QualityDetailPopup(
                 Text(
                     text = row.value,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = Color.White,
+                    color = popupInk(),
                     textAlign = TextAlign.End,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -2397,11 +2521,12 @@ private fun ShimmerIcon(
             label = "quality-icon-shimmer-progress",
         )
     }
-    val baseColor = Color.White.copy(alpha = 0.55f)
+    val ink = popupInk()
+    val baseColor = ink.copy(alpha = 0.55f)
     Icon(
         painter = painter,
         contentDescription = null,
-        tint = Color.White,
+        tint = ink,
         modifier = modifier
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
@@ -2412,7 +2537,7 @@ private fun ShimmerIcon(
                 val center = -band + p * (width + 2 * band)
                 drawRect(
                     brush = Brush.linearGradient(
-                        colorStops = arrayOf(0f to baseColor, 0.5f to Color.White, 1f to baseColor),
+                        colorStops = arrayOf(0f to baseColor, 0.5f to ink, 1f to baseColor),
                         start = Offset(center - band, 0f),
                         end = Offset(center + band, 0f),
                     ),
@@ -2454,7 +2579,7 @@ private fun ShimmerText(
         ),
         label = "lossless-shimmer-progress",
     )
-    val tint = LocalPlayerTint.current
+    val tint = Color.White
     val baseColor = tint.copy(alpha = baseAlpha)
     // The glyphs are laid out and drawn once, in the plain tint, and the moving
     // band is painted over them in the draw phase with SrcIn — which keeps the

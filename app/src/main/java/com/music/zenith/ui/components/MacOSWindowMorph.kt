@@ -6,17 +6,10 @@ import android.content.ContextWrapper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.Window
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +21,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.GraphicsLayerScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -497,70 +488,3 @@ internal fun Modifier.macOSPopupScrim(state: MacOSPopupState, color: Color? = nu
     drawBehind {
         drawRect(color ?: state.spec.scrimColor, alpha = state.progress.value.coerceIn(0f, 1f))
     }
-
-/**
- * A window-like popup for any content: menu, queue, sleep timer, audio
- * settings, playlist picker, confirmation, context menu.
- *
- * Controlled by [visible]: it morphs out of [anchor] (or the last tap), and
- * when [visible] turns false it plays the reverse morph before leaving the
- * composition. Outside taps and Back call [onDismissRequest]; the owner decides
- * whether to hide it. [modifier] sizes the card, [cornerRadius] rounds it,
- * [container] paints it, and [spec] tunes the motion.
- */
-@Composable
-internal fun MacOSInspiredPopup(
-    visible: Boolean,
-    onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier.width(ALERT_WIDTH),
-    anchor: PopupAnchor? = null,
-    spec: MacOSPopupSpec = MacOSPopupSpec(),
-    cornerRadius: Dp = ALERT_CORNER,
-    container: @Composable (Shape) -> Modifier = { s ->
-        Modifier.background(MaterialTheme.colorScheme.surface, s)
-    },
-    dismissOnOutsideTap: Boolean = true,
-    dismissOnBack: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    var present by remember { mutableStateOf(visible) }
-    LaunchedEffect(visible) { if (visible) present = true }
-    if (!visible && !present) return
-
-    val state = rememberMacOSPopupState(spec = spec, anchor = anchor) {
-        if (!visible) present = false
-    }
-    LaunchedEffect(visible) {
-        if (visible) state.reopen() else state.requestClose()
-    }
-    // Kept enabled while closing so a second Back does not pop the page behind.
-    BackHandler(enabled = dismissOnBack) { if (visible) onDismissRequest() }
-
-    val shape = RoundedCornerShape(cornerRadius)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .macOSPopupScrim(state)
-            .clickable(
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() },
-                onClick = { if (dismissOnOutsideTap && visible) onDismissRequest() },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = modifier
-                .macOSPopupMotion(state, cornerRadius)
-                .clip(shape)
-                .then(container(shape))
-                .touchGlow()
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() },
-                    onClick = {},
-                ),
-        ) {
-            Column(Modifier.fillMaxWidth().macOSPopupContent(state)) { content() }
-        }
-    }
-}

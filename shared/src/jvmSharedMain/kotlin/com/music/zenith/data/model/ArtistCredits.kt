@@ -50,6 +50,22 @@ fun isExactArtistMatch(answer: String, wanted: String): Boolean {
 }
 
 /**
+ * Whether [wanted] is [answer] followed by more words, as in the credit
+ * "Noel Gallagher's High Flying Birds" against the channel "Noel Gallagher".
+ *
+ * Only a fallback for when no result matched exactly. The answer must be at
+ * least six characters and end on a word boundary inside [wanted], so a short
+ * or partial name never opens a stranger's page.
+ */
+fun isNamePrefixMatch(answer: String, wanted: String): Boolean {
+    val head = normalizedArtistName(answer)
+    val full = normalizedArtistName(wanted)
+    if (head.length < 6 || full.length <= head.length) return false
+    if (!full.startsWith(head)) return false
+    return !full[head.length].isLetterOrDigit()
+}
+
+/**
  * One name in a credit line.
  *
  * @property name Who it is, spelled as the source spells it.

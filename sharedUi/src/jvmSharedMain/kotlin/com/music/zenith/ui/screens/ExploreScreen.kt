@@ -3,7 +3,6 @@ package com.music.zenith.ui.screens
 import com.music.zenith.sharedui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -93,6 +92,8 @@ fun ExploreScreen(
     onNewReleases: (() -> Unit)? = null,
     onCharts: (() -> Unit)? = null,
     onMoods: (() -> Unit)? = null,
+    /** Opens a whole shelf as its own page. Null draws every shelf in full. */
+    onShowAll: ((HomeShelf) -> Unit)? = null,
 ) {
     val editorial = remember(homeState) {
         val found = (homeState as? UiState.Success)?.data?.let { shelves ->
@@ -183,6 +184,7 @@ fun ExploreScreen(
                                         onItemLongPress = onShelfItemLongPress,
                                         currentSong = currentSong,
                                         isPlaying = isPlaying,
+                                        onShowAll = onShowAll,
                                     )
                                 } else {
                                     Shelf(
@@ -191,6 +193,7 @@ fun ExploreScreen(
                                         onItemLongPress = onShelfItemLongPress,
                                         currentSong = currentSong,
                                         isPlaying = isPlaying,
+                                        onShowAll = onShowAll,
                                     )
                                 }
                             }

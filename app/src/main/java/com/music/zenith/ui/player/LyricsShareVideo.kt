@@ -20,6 +20,8 @@ import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.GaussianBlur
 import androidx.media3.effect.OverlayEffect
@@ -42,8 +44,10 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.music.zenith.data.DebugLog as Log
+import com.music.zenith.data.Http
 import com.music.zenith.data.YtMusicRepository
 import com.music.zenith.data.canvas.CanvasArtwork
+import com.music.zenith.data.canvas.CanvasCache
 import com.music.zenith.data.model.SearchFilter
 import com.music.zenith.data.model.SearchResult
 import com.music.zenith.data.model.Song
@@ -331,7 +335,9 @@ private val youTubeMatches = ConcurrentHashMap<String, String>()
 /** The clip's length, read off a muted player that is released straight after. */
 @androidx.annotation.OptIn(UnstableApi::class)
 private suspend fun probeLengthMs(context: Context, url: String): Long? = withContext(Dispatchers.Main) {
-    val player = ExoPlayer.Builder(context).build()
+    val player = ExoPlayer.Builder(context)
+        .setMediaSourceFactory(canvasClipSourceFactory(context))
+        .build()
     try {
         withTimeoutOrNull(PROBE_TIMEOUT_MS) {
             suspendCancellableCoroutine { cont ->
@@ -355,6 +361,17 @@ private suspend fun probeLengthMs(context: Context, url: String): Long? = withCo
         player.release()
     }
 }
+
+@androidx.annotation.OptIn(UnstableApi::class)
+// The cover clip is read through the same disk cache the canvas player fills, so
+// exporting a clip that is already stored costs no network (probe, every
+// repeat of it in the sequence, and the fallback rendition included).
+private fun canvasClipSourceFactory(context: Context): MediaSource.Factory =
+    DefaultMediaSourceFactory(
+        CanvasCache.dataSourceFactory(
+            DefaultDataSource.Factory(context, OkHttpDataSource.Factory(Http.client)),
+        ),
+    )
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private suspend fun transform(
@@ -403,7 +420,7 @@ private suspend fun transform(
                         context,
                         DefaultDecoderFactory.Builder(context).build(),
                         Clock.DEFAULT,
-                        RoutingSourceFactory(DefaultMediaSourceFactory(context), songFactory),
+                        RoutingSourceFactory(canvasClipSourceFactory(context), songFactory),
                         DataSourceBitmapLoader(context),
                     ),
                 )

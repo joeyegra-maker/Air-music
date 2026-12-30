@@ -15,7 +15,7 @@ import java.util.Locale
  * This talks to Discord as a *user*, over the same gateway its own client
  * uses — there is no official API for a third-party app to set a user's
  * presence, so the token in [token] is the account's own bearer token and the
- * socket identifies itself as Discord Android (see [SuperProperties]). That is
+ * socket identifies itself as Discord's web client (see [SuperProperties]). That is
  * the only way this feature can exist, and it is why the settings screen warns
  * about it before asking for a login.
  *
@@ -37,8 +37,8 @@ class DiscordRPC(
 ) : KizzyRPC(
     token = token,
     os = "Android",
-    browser = "Discord Android",
-    device = android.os.Build.DEVICE,
+    browser = "Android Chrome",
+    device = "Android",
     userAgent = SuperProperties.userAgent,
     superPropertiesBase64 = SuperProperties.superPropertiesBase64,
 ) {
@@ -85,17 +85,11 @@ class DiscordRPC(
 
         val buttonsList = mutableListOf<Pair<String, String>>()
         if (button1Visible) {
-            val resolvedText = resolveVariables(
-                button1Text.ifEmpty { DEFAULT_BUTTON_1 },
-                song,
-            )
+            val resolvedText = buttonLabel(button1Text, DEFAULT_BUTTON_1, song)
             buttonsList.add(resolvedText to watchUrl(song))
         }
         if (button2Visible) {
-            val resolvedText = resolveVariables(
-                button2Text.ifEmpty { DEFAULT_BUTTON_2 },
-                song,
-            )
+            val resolvedText = buttonLabel(button2Text, DEFAULT_BUTTON_2, song)
             buttonsList.add(resolvedText to PROJECT_URL)
         }
 
@@ -171,6 +165,18 @@ class DiscordRPC(
                 .replace("{song_name}", song.title)
                 .replace("{artist_name}", song.artist)
                 .replace("{album_name}", song.albumName ?: "")
+        }
+
+        /** Discord drops a whole activity whose button label isn't 1 to 32 characters. */
+        const val BUTTON_LABEL_MAX = 32
+
+        fun buttonLabel(text: String, fallback: String, song: Song): String {
+            val label = resolveVariables(text.ifEmpty { fallback }, song).trim()
+            if (label.isEmpty()) return fallback
+            if (label.codePointCount(0, label.length) <= BUTTON_LABEL_MAX) return label
+            // By code point, so an emoji is never cut in half.
+            val end = label.offsetByCodePoints(0, BUTTON_LABEL_MAX - 1)
+            return label.substring(0, end).trimEnd() + "…"
         }
     }
 }

@@ -55,10 +55,15 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.music.zenith.ui.components.MENU_FROST_ALPHA
 import com.music.zenith.ui.components.MenuFrostDark
+import com.music.zenith.ui.components.PLAYER_GLASS_ALPHA
+import com.music.zenith.ui.components.PLAYER_GLASS_SATURATION
+import com.music.zenith.ui.components.PlayerGlassTint
+import com.music.zenith.ui.components.playerGlassAlpha
+import com.music.zenith.ui.components.playerGlassTint
 import com.music.zenith.ui.components.liveMenuFrost
-import com.music.zenith.ui.components.touchGlow
+import com.music.zenith.ui.components.popupShade
+import com.music.zenith.ui.components.glassGlow
 import com.music.zenith.ui.utils.containSheetGestures
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
@@ -241,12 +246,17 @@ fun PlayerDrawer(
                     when {
                         reduceDynamicBlur -> Modifier.background(MenuFrostDark)
                         frost != null -> with(frost) {
-                            Modifier.frostPanel(DRAWER_SHAPE, MenuFrostDark.copy(alpha = MENU_FROST_ALPHA))
+                            Modifier.frostPanel(
+                                DRAWER_SHAPE,
+                                playerGlassTint().copy(alpha = playerGlassAlpha()),
+                                PLAYER_GLASS_SATURATION,
+                            )
                         }
-                        else -> Modifier.liveMenuFrost(hazeState, MenuFrostDark)
+                        else -> Modifier.liveMenuFrost(hazeState, playerGlassTint(), playerGlassAlpha())
                     }
                 )
-                .touchGlow()
+                .popupShade()
+                .glassGlow(DRAWER_SHAPE)
                 .clickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },

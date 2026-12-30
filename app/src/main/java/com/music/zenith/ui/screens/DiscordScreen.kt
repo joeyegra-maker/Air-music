@@ -627,8 +627,7 @@ private fun RichPresencePreview(
         }
 
         val resolved = { text: String, fallback: String ->
-            val chosen = text.ifEmpty { fallback }
-            if (song != null) DiscordRPC.resolveVariables(chosen, song) else chosen
+            if (song != null) DiscordRPC.buttonLabel(text, fallback, song) else text.ifEmpty { fallback }
         }
         if (button1Visible) {
             Spacer(Modifier.height(12.dp))

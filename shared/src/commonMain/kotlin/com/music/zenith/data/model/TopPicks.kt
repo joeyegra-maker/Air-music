@@ -51,6 +51,9 @@ enum class TopPickKind {
      * in [TopPick.title]; the songs come from a mood, the history or a YouTube mix.
      */
     MADE_FOR_YOU_MIX,
+
+    /** The latest opened year's Replay, shown first. Built on Home, never stored. */
+    REPLAY_YEAR,
 }
 
 /**
@@ -164,6 +167,8 @@ data class TopPick(
     val hints: List<String> = emptyList(),
     /** The tracks a [TopPickKind.MOST_PLAYED] card plays, in rank order. */
     val songs: List<TopPickSong> = emptyList(),
+    /** The year a [TopPickKind.REPLAY_YEAR] card is for. */
+    val year: Int = 0,
 ) {
     /**
      * Page id halaman sebuah Made for You Mix: playlist YouTube-nya bila punya

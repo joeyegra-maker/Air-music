@@ -101,7 +101,14 @@ class AuthStore(context: Context) {
     /** The Discord account's bearer token. See DiscordRPC for why a user token. */
     var discordToken: String?
         get() = prefs.getString(KEY_DISCORD_TOKEN, null)
-        set(value) = prefs.edit().putString(KEY_DISCORD_TOKEN, value).apply()
+        set(value) = prefs.edit()
+            .putString(KEY_DISCORD_TOKEN, value)
+            .putBoolean(KEY_DISCORD_TOKEN_WEB_IDENTITY, value != null)
+            .apply()
+
+    /** False for tokens saved by builds that identified as Discord Android. */
+    val discordTokenHasWebIdentity: Boolean
+        get() = prefs.getBoolean(KEY_DISCORD_TOKEN_WEB_IDENTITY, false)
 
     /**
      * The WebDAV server password. Encrypted like every other credential here:
@@ -137,7 +144,7 @@ class AuthStore(context: Context) {
      * Stored beside the cookie rather than in the plain settings because it is
      * only meaningful with that cookie and must not outlive it: a `dataSyncId`
      * from one login, replayed under another, is answered with 401 on every
-     * request. [signOut] and [onNewSession] both clear it for that reason.
+     * request. [signOut] and [clearChannel] both clear it for that reason.
      *
      * A null [channelPageId] with a [channelDataSyncId] set is a real state,
      * not an absent one — it is the account's own channel, deliberately chosen
@@ -182,15 +189,6 @@ class AuthStore(context: Context) {
         .remove(KEY_CHANNEL_NAME)
         .remove(KEY_CHANNEL_AUTH_USER)
         .apply()
-
-    /**
-     * A fresh login lands here. The cookie is new, so any channel chosen under
-     * the old one names an identity this session cannot act as.
-     */
-    fun onNewSession(cookie: String) {
-        this.cookie = cookie
-        clearChannel()
-    }
 
     /**
      * Signs out of YouTube Music only — the Discord login is a separate account.
@@ -238,6 +236,7 @@ class AuthStore(context: Context) {
         private const val KEY_CHANNEL_NAME = "channel_name"
         private const val KEY_CHANNEL_AUTH_USER = "channel_auth_user"
         private const val KEY_DISCORD_TOKEN = "discord_token"
+        private const val KEY_DISCORD_TOKEN_WEB_IDENTITY = "discord_token_web_identity"
         private const val KEY_WEBDAV_PASSWORD = "webdav_password"
         private const val KEY_SMB_PASSWORD = "smb_password"
     }

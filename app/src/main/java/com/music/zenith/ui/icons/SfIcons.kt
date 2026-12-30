@@ -44,7 +44,6 @@ import com.composables.sfsymbols.monochrome.SFGearshape
 import com.composables.sfsymbols.monochrome.SFGlobe
 import com.composables.sfsymbols.monochrome.SFHandTap
 import com.composables.sfsymbols.monochrome.SFHeadphones
-import com.composables.sfsymbols.monochrome.SFHeart
 import com.composables.sfsymbols.monochrome.SFHifispeaker
 import com.composables.sfsymbols.monochrome.SFIcloud
 import com.composables.sfsymbols.monochrome.SFIcloudSlash
@@ -68,7 +67,6 @@ import com.composables.sfsymbols.monochrome.SFPencil
 import com.composables.sfsymbols.monochrome.SFPencilTip
 import com.composables.sfsymbols.monochrome.SFPerson
 import com.composables.sfsymbols.monochrome.SFPerson2
-import com.composables.sfsymbols.monochrome.SFPersonCropCircle
 import com.composables.sfsymbols.monochrome.SFPersonCropCircleBadgePlus
 import com.composables.sfsymbols.monochrome.SFPersonCropCircleFill
 import com.composables.sfsymbols.monochrome.SFPin
@@ -91,7 +89,6 @@ import com.composables.sfsymbols.monochrome.SFSquareStack
 import com.composables.sfsymbols.monochrome.SFStar
 import com.composables.sfsymbols.monochrome.SFStarFill
 import com.composables.sfsymbols.monochrome.SFStopwatch
-import com.composables.sfsymbols.monochrome.SFSunMax
 import com.composables.sfsymbols.monochrome.SFTag
 import com.composables.sfsymbols.monochrome.SFTextAlignleft
 import com.composables.sfsymbols.monochrome.SFTextBadgeMinus
@@ -102,6 +99,7 @@ import com.composables.sfsymbols.monochrome.SFTextLineLastAndArrowtriangleForwar
 import com.composables.sfsymbols.monochrome.SFTrash
 import com.composables.sfsymbols.monochrome.SFVideo
 import com.composables.sfsymbols.monochrome.SFWaterWaves
+import com.composables.sfsymbols.monochrome.SFSunMax
 import com.composables.sfsymbols.monochrome.SFWaveform
 import com.composables.sfsymbols.monochrome.SFWifi
 import com.composables.sfsymbols.monochrome.SFWrenchAndScrewdriver
@@ -131,7 +129,7 @@ object SfIcons {
     val Animation: ImageVector by lazy { bold(SfSymbols.Monochrome.SFFigureWalkMotion) }
     val Appearance: ImageVector by lazy { bold(SfSymbols.Monochrome.SFPaintbrushPointed) }
     val Apps: ImageVector by lazy { bold(SfSymbols.Monochrome.SFSquareGrid2x2) }
-    val ArrowBack: ImageVector by lazy { bold(SfSymbols.Monochrome.SFChevronBackward) }
+    val ArrowBack: ImageVector by lazy { bold(SfSymbols.Monochrome.SFChevronBackward, BACK_STROKE) }
     val AutoAwesome: ImageVector by lazy { bold(SfSymbols.Monochrome.SFSparkles) }
     val BarChart: ImageVector by lazy { bold(SfSymbols.Monochrome.SFChartBar) }
     val Bluetooth: ImageVector by lazy { bold(SfSymbols.Monochrome.SFHeadphones) }
@@ -190,7 +188,6 @@ object SfIcons {
     val SmartButton: ImageVector by lazy { bold(SfSymbols.Monochrome.SFHandTap) }
     val Storage: ImageVector by lazy { bold(SfSymbols.Monochrome.SFInternaldrive) }
     val SurroundSound: ImageVector by lazy { bold(SfSymbols.Monochrome.SFHifispeaker) }
-    val SwitchAccount: ImageVector by lazy { bold(SfSymbols.Monochrome.SFPersonCropCircle) }
     val Translate: ImageVector by lazy { bold(SfSymbols.Monochrome.SFCharacterBubble) }
     val Tune: ImageVector by lazy { bold(SfSymbols.Monochrome.SFSliderHorizontal3) }
     val Usb: ImageVector by lazy { bold(SfSymbols.Monochrome.SFCableConnector) }
@@ -211,7 +208,6 @@ object SfIcons {
     val Bug: ImageVector by lazy { bold(SfSymbols.Monochrome.SFLadybug) }
     val Close: ImageVector by lazy { bold(SfSymbols.Monochrome.SFXmark) }
     val Downloaded: ImageVector by lazy { bold(SfSymbols.Monochrome.SFCheckmarkCircle) }
-    val Heart: ImageVector by lazy { bold(SfSymbols.Monochrome.SFHeart) }
     val Info: ImageVector by lazy { bold(SfSymbols.Monochrome.SFInfoCircle) }
     val Open: ImageVector by lazy { bold(SfSymbols.Monochrome.SFChevronRight) }
     val Pencil: ImageVector by lazy { bold(SfSymbols.Monochrome.SFPencil) }
@@ -257,6 +253,9 @@ object SfIcons {
     /** Added to every line, in the symbols' own units: Regular's ~1.7 to Bold's ~2.6. */
     internal const val BOLD_STROKE = 0.9f
 
+    /** The back chevron is drawn heavier than the rest, as in Apple Music. */
+    private const val BACK_STROKE = 1.6f
+
     /**
      * The port cuts every symbol to its own bounds, so drawn as it comes each one
      * is stretched to fill whatever box it is given: a square gear fills it, a wide
@@ -296,8 +295,8 @@ object SfIcons {
     }
 
     /** Grown by half the stroke on every side, which the added line reaches into. */
-    private fun bold(regular: ImageVector): ImageVector {
-        val pad = BOLD_STROKE / 2f
+    private fun bold(regular: ImageVector, extraStroke: Float = BOLD_STROKE): ImageVector {
+        val pad = extraStroke / 2f
         return canvas(
             name = regular.name + ".bold",
             width = regular.viewportWidth + pad * 2f,
@@ -305,7 +304,7 @@ object SfIcons {
             autoMirror = regular.autoMirror,
         ) {
             addGroup(translationX = pad, translationY = pad)
-            copyInto(this, regular.root)
+            copyInto(this, regular.root, extraStroke)
             clearGroup()
         }
     }

@@ -128,9 +128,6 @@ android {
         // Haze falls back to a translucent scrim below that.
         minSdk = 26
         targetSdk = 36
-        ndk {
-            abiFilters += "arm64-v8a"
-        }
         // Native build cache: only when ccache is installed, so builds without it still work.
         externalNativeBuild {
             cmake {
@@ -182,10 +179,32 @@ android {
 
 
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            // Build dev (CI non-rilis) hanya arm64; rilis (tag) membangun semua ABI + universal.
+            if (project.findProperty("arm64Only") == "true") {
+                include("arm64-v8a")
+                isUniversalApk = false
+            } else {
+                include("armeabi-v7a", "arm64-v8a")
+                isUniversalApk = true
+            }
+        }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
+        }
+    }
+
+    // Rust DSP core (native/zenith_dsp), built by :app:buildRustDsp when cargo-ndk is installed.
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(layout.buildDirectory.dir("rustJniLibs"))
         }
     }
 
@@ -275,10 +294,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     androidResources {
-        // Model ONNX tetap di repo tetapi tidak dibundel; app mengunduhnya saat dibutuhkan.
-        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!*.onnx"
-    }
-    androidResources {
         // Model ONNX tetap di repo tetapi tidak dibundel; app mengunduhnya lewat popup Automix.
         ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!*.onnx"
     }
@@ -357,6 +372,10 @@ val newPipeExtractorStripped = tasks.register<org.gradle.api.tasks.bundling.Jar>
 dependencies {
     implementation(project(":shared"))
     implementation(project(":sharedUi"))
+    // Private Apple Music blur renderer; absent in public checkouts (see settings.gradle.kts).
+    if (rootProject.findProject(":applemusicblur") != null) {
+        implementation(project(":applemusicblur"))
+    }
 
     // ---- Compose (Material 3) ----
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
@@ -374,7 +393,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     // ProcessLifecycleOwner: whether the app is on screen, for the open-app count.
@@ -383,6 +401,9 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
+    // Installs the baseline profile on sideloaded APKs too, so a first launch
+    // after install is not running interpreted code.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // ---- Media playback: Media3 / ExoPlayer ----
@@ -454,17 +475,17 @@ dependencies {
     // ---- Innertube (YouTube Music) client: Ktor + kotlinx.serialization ----
     // Ktor and serialization are held at InnerTubeX's versions (below) so the
     // upgrade it forces is explicit rather than resolved behind our backs.
-    implementation("io.ktor:ktor-client-core:3.5.2")
-    implementation("io.ktor:ktor-client-okhttp:3.5.2")
-    implementation("io.ktor:ktor-client-content-negotiation:3.5.2")
-    implementation("io.ktor:ktor-serialization-kotlinx-json:3.5.2")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    implementation("io.ktor:ktor-client-core:3.6.2")
+    implementation("io.ktor:ktor-client-okhttp:3.6.2")
+    implementation("io.ktor:ktor-client-content-negotiation:3.6.2")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     // ---- Discord Rich Presence: the gateway is a WebSocket, so Ktor needs the plugin ----
-    implementation("io.ktor:ktor-client-websockets:3.5.2")
+    implementation("io.ktor:ktor-client-websockets:3.6.2")
 
     // ---- YouTube stream extraction: live-benchmarked client catalog + cipher tiers ----
-    implementation("com.github.MetrolistGroup.innertubex:innertubex-android:v0.7.0")
+    implementation("com.github.MetrolistGroup.innertubex:innertubex-android:v0.14.0")
 
     // ---- Stream resolution: NewPipe solves YouTube's signature + `n` throttling ----
     // Pinned to v0.26.3, not the newer v0.26.4: v0.26.4's player-JS parser fails with
@@ -555,4 +576,42 @@ val verifyDevInstall = tasks.register("verifyDevInstall") {
     }
 }
 tasks.matching { it.name == "installDevDebug" }.configureEach { finalizedBy(verifyDevInstall) }
+
+/*
+ * Rust DSP core. Skipped when cargo-ndk is not on PATH (e.g. Termux builds); the app then
+ * falls back to the Kotlin equaliser loop. A failed Rust build only logs a warning.
+ */
+val rustDspDir = rootProject.file("native/zenith_dsp")
+val rustJniOut = layout.buildDirectory.dir("rustJniLibs")
+val hasCargoNdk = (System.getenv("PATH") ?: "")
+    .split(File.pathSeparator)
+    .any { File(it, "cargo-ndk").canExecute() }
+
+val buildRustDsp = tasks.register<Exec>("buildRustDsp") {
+    group = "build"
+    description = "Builds native/zenith_dsp (Rust) into jniLibs."
+    workingDir = rustDspDir
+    val abiArgs = if (project.findProperty("arm64Only") == "true") {
+        listOf("-t", "arm64-v8a")
+    } else {
+        listOf("-t", "arm64-v8a", "-t", "armeabi-v7a")
+    }
+    commandLine(
+        listOf("cargo", "ndk") + abiArgs +
+            listOf("-P", "26", "-o", rustJniOut.get().asFile.absolutePath, "build", "--release"),
+    )
+    isIgnoreExitValue = true
+    inputs.dir(rustDspDir.resolve("src"))
+    inputs.file(rustDspDir.resolve("Cargo.toml"))
+    inputs.file(rustDspDir.resolve("build.rs"))
+    outputs.dir(rustJniOut)
+    onlyIf { hasCargoNdk }
+    doLast {
+        if (executionResult.get().exitValue != 0) {
+            logger.warn("buildRustDsp failed; the app will use the Kotlin equaliser path.")
+        }
+    }
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
+    .configureEach { dependsOn(buildRustDsp) }
 

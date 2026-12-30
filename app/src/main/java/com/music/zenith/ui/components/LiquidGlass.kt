@@ -21,10 +21,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,15 +36,16 @@ import com.music.zenith.data.settings.AppSettings
 import com.music.zenith.data.settings.GlassClarity
 import com.music.zenith.data.settings.GlassCustom
 import com.music.zenith.ui.components.backdrop.Backdrop
+import com.music.zenith.ui.components.backdrop.GlassRim
+import com.music.zenith.ui.components.backdrop.glassRimOverlay
+import com.music.zenith.ui.components.backdrop.isRuntimeShaderSupported
 import com.music.zenith.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.zenith.ui.components.backdrop.drawBackdrop
 import com.music.zenith.ui.components.backdrop.effects.blur
 import com.music.zenith.ui.components.backdrop.effects.colorControls
 import com.music.zenith.ui.components.backdrop.effects.lens
 import com.music.zenith.ui.components.backdrop.highlight.Highlight
-import com.music.zenith.ui.components.backdrop.highlight.HighlightElement
-import com.music.zenith.ui.components.backdrop.internal.ShapeProvider
-import com.music.zenith.ui.components.backdrop.shadow.InnerShadow
+import com.music.zenith.ui.components.backdrop.highlight.HighlightStyle
 import com.music.zenith.ui.components.backdrop.shadow.Shadow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -87,6 +92,112 @@ private const val LENS_AMOUNT = 0.5f
 private const val LENS_MAX_DP = 48f
 private const val SURFACE_OPACITY = 0.30f
 
+private val GLASS_LIGHT_BODY = Color(0x87F8F8F8)
+private val GLASS_DARK_BODY = Color(0x1FFFFFFF)
+private const val GLASS_DARK_BODY_SHADE = 0.18f
+private const val GLASS_LIGHT_SATURATION = 2.1f
+private const val GLASS_DARK_SATURATION = 1.4f
+private const val GLASS_LIGHT_SHADOW = 0.07f
+
+private const val GLASS_FLAT_LIGHT_ALPHA = 0.528f
+private const val GLASS_FLAT_DARK_ALPHA = 0.492f
+private const val GLASS_FLAT_DARK_SHADE = 0.35f
+
+private val GLASS_CONTACT_WIDTH = 0.5.dp
+private val GLASS_RING_WIDTH = 0.6.dp
+private val GLASS_RING_INSET = 0.8.dp
+
+private fun Color.scaleAlpha(factor: Float): Color =
+    copy(alpha = (alpha * factor).coerceIn(0f, 1f))
+
+/** Kejernihan khusus popup, dipisah per tema terang dan gelap. */
+@Composable
+fun popupGlassClarity(
+    dark: Boolean = MaterialTheme.colorScheme.surface.luminance() <= 0.5f,
+): GlassClarity {
+    val flow = if (dark) AppSettings.popupGlassClarityLevelDark else AppSettings.popupGlassClarityLevel
+    val level by flow.collectAsStateWithLifecycle()
+    return GlassClarity(level)
+}
+
+/** Blur dan tint popup terpisah; efek lain tetap mengikuti pengaturan app. */
+@Composable
+fun popupGlassCustom(
+    dark: Boolean = MaterialTheme.colorScheme.surface.luminance() <= 0.5f,
+): GlassCustom {
+    val custom by AppSettings.glassCustom.collectAsStateWithLifecycle()
+    val blurFlow = if (dark) AppSettings.popupGlassBlurDark else AppSettings.popupGlassBlur
+    val tintFlow = if (dark) AppSettings.popupGlassTintDark else AppSettings.popupGlassTint
+    val blur by blurFlow.collectAsStateWithLifecycle()
+    val tint by tintFlow.collectAsStateWithLifecycle()
+    return custom.copy(blur = blur, tint = tint)
+}
+
+/** Tint yang sama dengan permukaan [liquidGlass] milik nav bar, dilebur jadi satu warna. */
+@Composable
+fun navGlassTint(
+    dark: Boolean = MaterialTheme.colorScheme.surface.luminance() <= 0.5f,
+): Color {
+    val factor = popupGlassClarity(dark).tintAlpha * popupGlassCustom(dark).tint / SURFACE_OPACITY
+    return if (dark) {
+        GLASS_DARK_BODY.scaleAlpha(factor).compositeOver(
+            Color.Black.copy(alpha = (GLASS_DARK_BODY_SHADE * factor).coerceIn(0f, 1f)),
+        )
+    } else {
+        GLASS_LIGHT_BODY.scaleAlpha(factor)
+    }
+}
+
+private fun Modifier.glassEdgeOutline(
+    shape: CornerBasedShape,
+    isLightTheme: Boolean,
+    intensity: Float,
+    illuminated: Boolean,
+): Modifier = drawWithContent {
+    drawContent()
+    val contactWidth = GLASS_CONTACT_WIDTH.toPx()
+    if (size.width <= contactWidth || size.height <= contactWidth) return@drawWithContent
+    inset(contactWidth / 2f) {
+        drawOutline(
+            outline = shape.createOutline(size, layoutDirection, this),
+            color = Color.Black.copy(alpha = 0.5f),
+            style = Stroke(width = contactWidth),
+        )
+    }
+    val ringInset = GLASS_RING_INSET.toPx()
+    if (illuminated && intensity > 0f && size.width > ringInset * 2f && size.height > ringInset * 2f) {
+        inset(ringInset) {
+            drawOutline(
+                outline = shape.createOutline(size, layoutDirection, this),
+                brush = Brush.verticalGradient(
+                    0.00f to Color(0x40FFFFFF).scaleAlpha(intensity),
+                    0.14f to Color(0x0DFFFFFF).scaleAlpha(intensity),
+                    0.50f to Color(0x0A000000).scaleAlpha(intensity),
+                    0.86f to Color(0x0DFFFFFF).scaleAlpha(intensity),
+                    1.00f to Color(0x26FFFFFF).scaleAlpha(intensity),
+                ),
+                style = Stroke(width = GLASS_RING_WIDTH.toPx()),
+            )
+        }
+    }
+}
+
+/**
+ * The package's iOS 27 rim and outline over a surface that keeps its own fill;
+ * the earlier hairline and ring where AGSL is not available (before API 33).
+ */
+@Composable
+private fun Modifier.glassRimOrEdge(
+    shape: CornerBasedShape,
+    isLightTheme: Boolean,
+    rim: Float,
+): Modifier =
+    if (isRuntimeShaderSupported()) {
+        glassRimOverlay(shape, GlassRim.surface(isLightTheme).scaled(rim), isLightTheme)
+    } else {
+        glassEdgeOutline(shape, isLightTheme, rim, illuminated = true)
+    }
+
 /**
  * The hairline along a bar's edge, and what stands in for the glass rim
  * wherever the glass itself is not drawn.
@@ -97,6 +208,52 @@ private const val SURFACE_OPACITY = 0.30f
  */
 internal val GLASS_EDGE_WIDTH = 0.5.dp
 internal val GLASS_EDGE_COLOR = Color.White.copy(alpha = 0.10f)
+
+/**
+ * Tepi kaca yang seragam di tema terang dan gelap: garis kontak gelap tipis yang
+ * lebih kuat di sisi kiri dan kanan, dan kilau putih di sisi atas dan bawah.
+ * Di tema terang garis lebih jelas supaya kaca tetap terbaca di halaman putih.
+ */
+@Composable
+fun Modifier.glassEdge(shape: CornerBasedShape, strength: Float = 1f): Modifier {
+    val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val side = 0.45f
+    val mid = if (isLight) 0.09f else 0.10f
+    val topShine = (if (isLight) 0.60f else 0.32f) * strength
+    val bottomShine = (if (isLight) 0.38f else 0.18f) * strength
+    return drawWithContent {
+        drawContent()
+        val contact = 0.5.dp.toPx()
+        if (size.width <= contact * 2f || size.height <= contact * 2f) return@drawWithContent
+        inset(contact / 2f) {
+            drawOutline(
+                outline = shape.createOutline(size, layoutDirection, this),
+                brush = Brush.horizontalGradient(
+                    0f to Color.Black.copy(alpha = side),
+                    0.28f to Color.Black.copy(alpha = mid),
+                    0.72f to Color.Black.copy(alpha = mid),
+                    1f to Color.Black.copy(alpha = side),
+                ),
+                style = Stroke(width = contact),
+            )
+        }
+        val ring = 0.8.dp.toPx()
+        if (size.width > ring * 2f && size.height > ring * 2f) {
+            inset(ring) {
+                drawOutline(
+                    outline = shape.createOutline(size, layoutDirection, this),
+                    brush = Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = topShine),
+                        0.2f to Color.White.copy(alpha = 0.04f),
+                        0.8f to Color.White.copy(alpha = 0.04f),
+                        1f to Color.White.copy(alpha = bottomShine),
+                    ),
+                    style = Stroke(width = ring),
+                )
+            }
+        }
+    }
+}
 
 /**
  * Hairline untuk bar non-glass (navbar, mini player, pil atas).
@@ -180,35 +337,29 @@ fun Modifier.lightweightLiquidGlass(
     fallbackColor: Color,
 ): Modifier {
     val useGlass = LocalLiquidGlassEnabled.current && isGlassSupported()
-    val glassTint = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) {
-        Color(0xFFFAFAFA)
-    } else {
-        Color(0xFF121212)
-    }
-    val shapeProvider = ShapeProvider { shape }
+    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
     val custom by AppSettings.glassCustom.collectAsStateWithLifecycle()
-    val highlightSpec = remember(custom.rim) { Highlight.Default.copy(alpha = custom.rim) }
+    val surfaceHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+    val glassTint = if (isLightTheme) {
+        Color.White.copy(alpha = (GLASS_FLAT_LIGHT_ALPHA * custom.tint).coerceIn(0f, 1f))
+    } else {
+        surfaceHigh
+            .copy(alpha = (GLASS_FLAT_DARK_ALPHA * custom.tint).coerceIn(0f, 1f))
+            .compositeOver(Color.Black.copy(alpha = GLASS_FLAT_DARK_SHADE))
+    }
 
     return clip(shape)
         .background(
-            color = if (useGlass) {
-                glassTint.copy(alpha = (SURFACE_OPACITY * custom.tint).coerceIn(0f, 1f))
-            } else {
-                fallbackColor
-            },
+            color = if (useGlass) glassTint else fallbackColor,
             shape = shape,
         )
         .then(
             if (useGlass) {
-                HighlightElement(
-                    shapeProvider = shapeProvider,
-                    highlight = { highlightSpec },
-                )
+                Modifier.glassRimOrEdge(shape, isLightTheme, custom.rim).glassEdge(shape)
             } else {
-                Modifier
+                Modifier.border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)
             },
         )
-        .border(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR, shape)
 }
 
 /**
@@ -221,18 +372,30 @@ fun Modifier.lightweightLiquidGlass(
  * all while Liquid Glass is off or unsupported.
  */
 @Composable
-fun Modifier.liquidGlassRim(shape: CornerBasedShape): Modifier {
+fun Modifier.liquidGlassRim(shape: CornerBasedShape, strength: Float = 1f): Modifier {
     if (!LocalLiquidGlassEnabled.current || !isGlassSupported()) return this
-    val shapeProvider = remember(shape) { ShapeProvider { shape } }
     val custom by AppSettings.glassCustom.collectAsStateWithLifecycle()
-    val highlightSpec = remember(custom.rim) { Highlight.Default.copy(alpha = custom.rim) }
-    return then(
-        HighlightElement(
-            shapeProvider = shapeProvider,
-            highlight = { highlightSpec },
-        ),
-    )
+    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    return glassRimOrEdge(shape, isLightTheme, custom.rim * strength).glassEdge(shape, strength)
 }
+
+/**
+ * How much of the app-wide glass rim a popup card keeps. A popup sits on a
+ * dimmed player, where the rim a button or bar wears at full strength reads as
+ * a bright white outline round the whole card.
+ */
+const val POPUP_RIM_STRENGTH = 0.45f
+
+/**
+ * Kekuatan rim kartu popup menurut tema. Di tema gelap, kilau putih atas dan bawah
+ * jauh lebih mencolok di atas player yang redup, jadi dibuat jauh lebih tipis.
+ */
+@Composable
+fun popupRimStrength(): Float =
+    if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) POPUP_RIM_STRENGTH else POPUP_RIM_STRENGTH_DARK
+
+/** Kekuatan rim kartu popup dan menu di tema gelap. */
+const val POPUP_RIM_STRENGTH_DARK = 0.16f
 
 /**
  * Renders this composable as a liquid glass surface sampling [LocalAppBackdrop]:
@@ -290,70 +453,43 @@ fun Modifier.liquidGlass(
         custom.refractionWidth * edgeBoost
     val lensAmountPx = with(density) { (LENS_AMOUNT * LENS_MAX_DP).dp.toPx() } * resolution *
         clarity.lensScale * custom.refraction * (1f + (edgeBoost - 1f) * 0.5f)
-    val rainbowStrength = custom.rainbowStrength(clarity.chromatic)
+    val rainbowStrength = custom.rainbowStrength(false)
+    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val useLens = !frosted && refract && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val highlightSpec = remember(custom.rim, edgeBoost) {
         val rimWidth = 0.6.dp * (1f + (edgeBoost - 1f) * 0.4f)
-        Highlight.Default.copy(width = rimWidth, blurRadius = rimWidth / 2f, alpha = custom.rim)
-    }
-    val isLightTheme = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    // Cahaya dalam yang terarah: hanya menyala di sisi kiri atas (offset positif),
-    // bukan cincin rata di seluruh tepi.
-    val innerGlow = remember(edgeBoost, isLightTheme) {
-        val glowAlpha = ((if (isLightTheme) 0.30f else 0.16f) * (0.85f + 0.15f * edgeBoost))
-            .coerceIn(0f, 1f)
-        InnerShadow(
-            radius = 5.dp,
-            offset = DpOffset(2.dp, 2.dp),
-            color = Color.White.copy(alpha = glowAlpha),
+        Highlight.Default.copy(
+            width = rimWidth,
+            blurRadius = rimWidth / 2f,
+            alpha = custom.rim,
+            style = HighlightStyle.Default(angle = 90f),
         )
     }
     val shadowSpec = remember(custom.shadow, isLightTheme) {
-        // A light page has nothing darker behind the bar, so the shadow sets it apart.
-        val base = if (isLightTheme) 0.18f else 0.1f
-        Shadow.Default.copy(color = Color.Black.copy(alpha = (base * custom.shadow).coerceIn(0f, 1f)))
+        if (isLightTheme) {
+            Shadow(
+                radius = 10.dp,
+                offset = DpOffset(0.dp, 7.dp),
+                color = Color.Black.copy(alpha = (GLASS_LIGHT_SHADOW * custom.shadow).coerceIn(0f, 1f)),
+            )
+        } else {
+            null
+        }
     }
-    // Gelap: tint diambil dari warna surface tema yang diangkat sedikit ke putih,
-    // jadi kaca selaras dengan hue halaman (biru tetap biru) dan tidak lebih gelap dari latar.
-    val themeTint = if (isLightTheme) {
-        Color(0xFFF2F2F7)
-    } else {
-        lerp(MaterialTheme.colorScheme.surface, Color.White, 0.16f)
-    }
-    val tintAlpha = (clarity.tintAlpha * custom.tint).coerceIn(0f, 1f)
-    // White glass over a white page is invisible, so light theme keeps a minimum fill.
-    val surfaceTintColor = surfaceTint
-        ?: themeTint.copy(
-            alpha = if (isLightTheme) maxOf(tintAlpha, 0.6f) else (tintAlpha + 0.10f).coerceIn(0f, 1f),
-        )
-    // Tepi spekular ala Apple Music: hanya busur terang di kiri atas dan kanan bawah,
-    // bagian tengah tepi dibiarkan bening (alpha 0), bukan cincin penuh.
-    val rimBrush = remember(isLightTheme) {
-        val peak = if (isLightTheme) 0.9f else 0.55f
-        Brush.linearGradient(
-            0.00f to Color.White.copy(alpha = peak),
-            0.20f to Color.White.copy(alpha = 0f),
-            0.80f to Color.White.copy(alpha = 0f),
-            1.00f to Color.White.copy(alpha = peak * 0.7f),
-        )
-    }
-    // Kilap sangat tipis dari atas agar permukaan tidak datar.
-    val sheenBrush = remember(isLightTheme) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (isLightTheme) 0.16f else 0.07f),
-                Color.White.copy(alpha = 0f),
-            ),
-        )
-    }
+    val tintFactor = clarity.tintAlpha * custom.tint / SURFACE_OPACITY
+    val baseSaturation = if (isLightTheme) GLASS_LIGHT_SATURATION else GLASS_DARK_SATURATION
+    val saturation = (if (frosted) 1.15f else baseSaturation * clarity.saturation / 1.5f) * custom.saturation
 
-    return drawBackdrop(
+    val packageRim = isRuntimeShaderSupported()
+    val rimSpec = remember(isLightTheme, custom.rim) { GlassRim.surface(isLightTheme).scaled(custom.rim) }
+    val rimBlock: (() -> GlassRim?)? = if (packageRim) remember(rimSpec) { { rimSpec } } else null
+    val glass = drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
-            // Frosted: hanya saturasi ringan + blur, tanpa lensa (bagian terberat di GPU).
-            colorControls(saturation = (if (frosted) 1.15f else clarity.saturation) * custom.saturation)
+            colorControls(saturation = saturation)
             blur(if (frosted) blurPx * 1.4f else blurPx)
-            if (!frosted && refract && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (useLens) {
                 lens(
                     refractionHeight = lensHeightPx,
                     refractionAmount = lensAmountPx,
@@ -363,14 +499,23 @@ fun Modifier.liquidGlass(
                 )
             }
         },
-        highlight = { highlightSpec },
-        shadow = { if (frosted && !isLightTheme) null else shadowSpec },
-        innerShadow = innerGlow?.let { glow -> { glow } },
+        highlight = { if (useLens) highlightSpec else null },
+        shadow = { shadowSpec },
+        innerShadow = null,
         onDrawSurface = {
-            drawRect(color = surfaceTintColor, size = size)
-            drawRect(brush = sheenBrush, size = size)
+            val override = surfaceTint
+            if (override != null) {
+                drawRect(color = override, size = size)
+            } else if (isLightTheme) {
+                drawRect(color = GLASS_LIGHT_BODY.scaleAlpha(tintFactor), size = size)
+            } else {
+                drawRect(color = Color.Black.copy(alpha = (GLASS_DARK_BODY_SHADE * tintFactor).coerceIn(0f, 1f)), size = size)
+                drawRect(color = GLASS_DARK_BODY.scaleAlpha(tintFactor), size = size)
+            }
         },
         exportedBackdrop = exportedBackdrop,
         backdropScale = resolution,
-    ).border(0.6.dp, rimBrush, shape)
+        rim = rimBlock,
+    )
+    return if (packageRim) glass.glassEdge(shape) else glass.glassEdgeOutline(shape, isLightTheme, custom.rim, illuminated = !useLens)
 }

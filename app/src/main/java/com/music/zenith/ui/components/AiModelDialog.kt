@@ -77,6 +77,7 @@ fun AiModelDialog(
     val selected = config.of(provider).model.trim()
     val shape = RoundedCornerShape(ALERT_CORNER)
     val motion = rememberMacOSPopupState(onClosed = onDismiss)
+    val jelly = rememberJellyMenuTouch()
     var query by remember { mutableStateOf("") }
     var attempt by remember { mutableStateOf(0) }
     var state by remember { mutableStateOf<ModelsState>(ModelsState.Loading) }
@@ -124,6 +125,9 @@ fun AiModelDialog(
             modifier = Modifier
                 .width(ALERT_WIDTH)
                 .macOSPopupMotion(motion)
+                .jellyPopIn(animateIn = false)
+                .iosMenuJelly(jelly, 0.5f, 0.5f)
+                .iosMenuTouchHost(jelly, Color.Transparent, swallowDrag = false)
                 .clip(shape)
                 .alertSurface(hazeState, frosted = true, shape = shape)
                 .clickable(

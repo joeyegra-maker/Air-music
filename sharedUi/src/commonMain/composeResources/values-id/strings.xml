@@ -166,6 +166,12 @@
     <string name="pull_release">Lepas untuk memuat ulang</string>
     <string name="pull_refreshing">Memuat ulang…</string>
     <string name="explore">Baru</string>
+    <string name="radio">Radio</string>
+    <string name="radio_live">LIVE</string>
+    <string name="radio_top_stations">Stasiun Teratas</string>
+    <string name="radio_local_stations">Stasiun di Dekat Anda</string>
+    <string name="radio_genre_stations">Stasiun %1$s</string>
+    <string name="radio_unavailable">Tidak dapat memuat stasiun radio</string>
     <string name="library">Pustaka</string>
     <string name="library_sign_in_description">Masuk ke akun Google Anda untuk melihat lagu yang disukai, playlist, dan riwayat YouTube Music Anda.</string>
     <string name="new_playlist">Playlist baru</string>
@@ -250,6 +256,9 @@
     <string name="top_pick_most_played_title">Paling Sering Diputar</string>
     <string name="top_pick_label_discover">Temukan</string>
     <string name="top_pick_label_mix">Campuran untuk Anda</string>
+    <string name="top_pick_label_replay">Replay Anda</string>
+    <string name="top_pick_replay_tagline">Tahun Anda dalam musik</string>
+    <string name="top_pick_replay_more">%1$s dan lainnya</string>
     <string name="top_pick_based_on_listening">Berdasarkan Pendengaran Anda</string>
     <string name="top_pick_just_dropped">Baru Dirilis</string>
     <string name="top_pick_new_to_you">Baru untuk Anda</string>
@@ -315,5 +324,23 @@
     <string name="mix_view_bars">%1$d Bar</string>
     <string name="mix_view_one_bar">1 Bar</string>
     <string name="mix_view_seconds">%1$d dtk</string>
+    <string name="mix_edit_auto">Otomatis</string>
+    <string name="mix_edit_preset_fade">Fade</string>
+    <string name="mix_edit_preset_rise">Rise</string>
+    <string name="mix_edit_preset_blend">Blend</string>
+    <string name="mix_edit_volume">Volume</string>
+    <string name="mix_edit_eq">EQ</string>
+    <string name="mix_edit_effects">Efek</string>
+    <string name="mix_edit_val_crossfade">Crossfade</string>
+    <string name="mix_edit_val_overlap">Tumpang tindih</string>
+    <string name="mix_edit_val_rise">Naik</string>
+    <string name="mix_edit_val_flat">Datar</string>
+    <string name="mix_edit_val_bass_swap">Tukar bass</string>
+    <string name="mix_edit_val_bass_cut">Potong bass</string>
+    <string name="mix_edit_val_filter_sweep">Sapuan filter</string>
+    <string name="mix_edit_val_none">Tidak ada</string>
+    <string name="mix_edit_out_point">Mix keluar</string>
+    <string name="mix_edit_in_point">Mix masuk</string>
+    <string name="mix_edit_reset">Atur ulang ke Otomatis</string>
     <string name="mix_view_bpm">%1$d bpm</string>
 </resources>

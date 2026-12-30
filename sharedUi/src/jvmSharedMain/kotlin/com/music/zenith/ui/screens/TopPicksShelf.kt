@@ -53,6 +53,7 @@ import com.music.zenith.data.canvas.CanvasArtwork
 import com.music.zenith.ui.AppUi
 import com.music.zenith.ui.player.CanvasArtworkPlayer
 import com.music.zenith.ui.player.CanvasFrameGrab
+import com.music.zenith.ui.player.drawReplayMesh
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
@@ -178,6 +180,8 @@ internal fun TopPicksShelf(
     onClick: (TopPick, String) -> Unit,
     onLongPress: ((TopPick) -> Unit)?,
 ) {
+    // These cards have their own row under Listen again; now and then one also visits this row.
+    val picks = remember(picks) { MadeRowGuest.addTo(picks) }
     val rowState = rememberShelfListState("top-picks")
     // Which cards turned out to have a clip, by index, and which one plays.
     val hasClip = remember(picks) { mutableStateMapOf<Int, Boolean>() }
@@ -230,12 +234,155 @@ internal fun TopPicksShelf(
                                     onClick = onClick,
                                     onLongPress = onLongPress?.takeIf { pick.kind == TopPickKind.LATEST_RELEASE },
                                     modifier = Modifier.fillMaxWidth(),
+                                    madeRow = pick.inMadeRow(),
                                 )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+private val MADE_ROW_TITLES = listOf("New Music", "Heavy Rotation", "Your Essentials")
+private val MadeRowCorner = 14.dp
+
+internal fun TopPick.inMadeRow(): Boolean =
+    kind == TopPickKind.MADE_FOR_YOU_MIX && title in MADE_ROW_TITLES
+
+/** Diundi sekali per proses, jadi barisnya tidak berubah saat digulir atau dikunjungi lagi. */
+private object MadeRowGuest {
+    private const val CHANCE = 0.4f
+    private val show = kotlin.random.Random.nextFloat() < CHANCE
+    private val choice = kotlin.random.Random.nextInt(MADE_ROW_TITLES.size)
+    private val slot = kotlin.random.Random.nextInt(1, 4)
+
+    fun addTo(picks: List<TopPick>): List<TopPick> {
+        val rest = picks.filterNot { it.inMadeRow() }
+        val made = picks.filter { it.inMadeRow() }
+        if (!show || made.isEmpty()) return rest
+        val guest = made[choice % made.size]
+        return rest.toMutableList().apply { add(minOf(slot, size), guest) }
+    }
+}
+
+/** Diundi sekali per proses: kadang urutan kartu diacak, tapi tidak berubah saat digulir atau dikunjungi lagi. */
+private object MadeRowOrder {
+    private const val CHANCE = 0.3f
+    private val shuffled = kotlin.random.Random.nextFloat() < CHANCE
+    private val seed = kotlin.random.Random.nextInt()
+
+    fun apply(cards: List<TopPick>): List<TopPick> {
+        if (!shuffled || cards.size < 2) return cards
+        val mixed = cards.shuffled(kotlin.random.Random(seed))
+        return if (mixed == cards) cards.reversed() else mixed
+    }
+}
+
+@Composable
+internal fun MadeForYouShelf(
+    picks: List<TopPick>,
+    listenerName: String?,
+    onClick: (TopPick, String) -> Unit,
+) {
+    val cards = remember(picks) {
+        MadeRowOrder.apply(
+            picks.filter { it.inMadeRow() }.sortedBy { MADE_ROW_TITLES.indexOf(it.title) },
+        )
+    }
+    val rowState = rememberShelfListState("made-for-you")
+    // The card the row is resting on; only it plays its clip, and only at rest.
+    val everyCard = remember(cards) { cards.indices.associateWith { true } }
+    var owner by remember(cards) { mutableIntStateOf(-1) }
+    LaunchedEffect(rowState, everyCard) {
+        snapshotFlow { rowState.isScrollInProgress to clipOwner(rowState.layoutInfo, everyCard) }
+            .collect { (scrolling, next) -> if (!scrolling) owner = next }
+    }
+    Column(Modifier.padding(bottom = 26.dp)) {
+        SectionHeader("Playlists Made for You")
+        BoxWithConstraints {
+            val cardWidth = minOf(maxWidth * 0.68f, 300.dp)
+            PausedWhileScrolling(rowState) {
+                ShelfRow(
+                    contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    state = rowState,
+                    oneAtATime = true,
+                    snapInset = 8.dp,
+                ) {
+                    itemsIndexed(cards, key = { _, pick -> pick.title }) { index, pick ->
+                        CompositionLocalProvider(
+                            LocalArtworkMotion provides (LocalArtworkMotion.current && index == owner),
+                        ) {
+                            TopPickCard(
+                                pick = pick,
+                                listenerName = listenerName,
+                                onClick = onClick,
+                                onLongPress = null,
+                                modifier = Modifier.shelfStagger(index).width(cardWidth),
+                                madeRow = true,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Large centred name, wordmark top-right and the artists on a tinted foot. */
+@Composable
+private fun MadeForYouOverlay(title: String, subtitle: String, modifier: Modifier) {
+    // Kaki kartu pekat bergradasi dari palet mix yang sama dengan artwork-nya.
+    val foot = remember(title) {
+        val palette = mixPalette(title)
+        Brush.horizontalGradient(
+            listOf(
+                lerp(palette[0], Color.Black, 0.20f),
+                lerp(palette[3], Color.Black, 0.20f),
+            ),
+        )
+    }
+    Box(modifier) {
+        Wordmark(
+            logoHeight = 14.dp,
+            fontSize = 17.sp,
+            color = Color.White,
+            gap = 2.dp,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp),
+        )
+        Text(
+            text = title.replace(' ', '\n'),
+            color = Color.White,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 46.sp,
+                lineHeight = 48.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.8).sp,
+            ),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 2,
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                // 26% of a 3:4 card.
+                .aspectRatio(2.85f)
+                .background(foot)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = subtitle,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 22.sp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -280,6 +427,7 @@ private fun topPickLabel(pick: TopPick): String = when (pick.kind) {
     TopPickKind.DISCOVERY_STATION -> stringResource(Res.string.top_pick_label_discover)
     TopPickKind.MOST_PLAYED -> stringResource(Res.string.top_pick_label_most_played)
     TopPickKind.MADE_FOR_YOU_MIX -> stringResource(Res.string.top_pick_label_mix)
+    TopPickKind.REPLAY_YEAR -> stringResource(Res.string.top_pick_label_replay)
 }
 
 /** What a card says: the small coloured line, the title, and an optional line under it. */
@@ -341,6 +489,11 @@ private fun cardText(pick: TopPick, listenerName: String?): CardText {
             title = pick.title,
             subtitle = pick.subtitle,
         )
+        TopPickKind.REPLAY_YEAR -> CardText(
+            eyebrow = stringResource(Res.string.top_pick_replay_tagline),
+            title = "Replay \u2019" + (pick.year % 100).toString().padStart(2, '0'),
+            subtitle = pick.subtitle,
+        )
         TopPickKind.MOST_PLAYED -> CardText(
             eyebrow = stringResource(Res.string.top_pick_most_played_eyebrow),
             title = stringResource(Res.string.top_pick_most_played_title),
@@ -357,7 +510,10 @@ private fun TopPickCard(
     onClick: (TopPick, String) -> Unit,
     onLongPress: ((TopPick) -> Unit)?,
     modifier: Modifier,
+    madeRow: Boolean = false,
 ) {
+    val corner = if (madeRow) MadeRowCorner else TopPickCorner
+    val shape = if (madeRow) RoundedCornerShape(MadeRowCorner) else TopPickShape
     val text = cardText(pick, listenerName)
     val longPress = onLongPress?.let { { it(pick) } }
     val coverToken = remember { Any() }
@@ -392,10 +548,10 @@ private fun TopPickCard(
         modifier = modifier
             .then(recapPress)
             .aspectRatio(TOP_PICK_RATIO)
-            .clip(TopPickShape)
+            .clip(shape)
             // Mode gelap: satu garis tipis saja. Dua border putih yang bertumpuk
             // tampak seperti bingkai abu-abu terang di atas latar hitam.
-            .then(if (darkSurface) Modifier else Modifier.thumbnailBorder(TopPickShape))
+            .then(if (darkSurface) Modifier else Modifier.thumbnailBorder(shape))
             .border(
                 width = 0.75.dp,
                 brush = Brush.verticalGradient(
@@ -413,7 +569,7 @@ private fun TopPickCard(
                         )
                     },
                 ),
-                shape = TopPickShape,
+                shape = shape,
             )
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .longPressMenuClickable(
@@ -471,12 +627,17 @@ private fun TopPickCard(
                         .coverFlightSource(
                             coverToken,
                             null,
-                            TopPickCorner,
+                            corner,
                             content = { m -> MixFluidArt(pick.title, m) },
                         ),
                 )
                 eyebrowColor = Color.White
                 // Teksnya digambar MixCoverOverlay di bawah; tanpa glow dan band gelap.
+                branded = false
+            }
+            TopPickKind.REPLAY_YEAR -> {
+                ReplayYearArt(pick.year, Modifier.fillMaxSize())
+                eyebrowColor = Color.White
                 branded = false
             }
             TopPickKind.DISCOVERY_STATION -> {
@@ -566,7 +727,16 @@ private fun TopPickCard(
             AmbientGlow(base = glowBase(pick), modifier = Modifier.fillMaxSize())
         }
         // Most Played punya overlay editorial sendiri (label recap, judul, tagline, artis).
-        if (pick.kind == TopPickKind.MADE_FOR_YOU_MIX) {
+        if (madeRow) {
+            MadeForYouOverlay(
+                title = text.title,
+                subtitle = text.subtitle,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hideDuringCoverFlight(coverToken)
+                    .revealAfterCoverLanding(coverToken),
+            )
+        } else if (pick.kind == TopPickKind.MADE_FOR_YOU_MIX) {
             MixCoverOverlay(
                 title = text.title,
                 subtitle = text.subtitle,
@@ -574,6 +744,11 @@ private fun TopPickCard(
                     .fillMaxSize()
                     .hideDuringCoverFlight(coverToken)
                     .revealAfterCoverLanding(coverToken),
+            )
+        } else if (pick.kind == TopPickKind.REPLAY_YEAR) {
+            ReplayYearOverlay(
+                text = text,
+                modifier = Modifier.fillMaxSize().hideDuringCoverFlight(coverToken),
             )
         } else if (pick.kind == TopPickKind.MOST_PLAYED) {
             MostPlayedRecapOverlay(
@@ -869,6 +1044,217 @@ private fun MostPlayedRecapOverlay(text: CardText, modifier: Modifier) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+private val ReplayPalette = listOf(
+    Color(0xFFFF2D55),
+    Color(0xFF2A0B3F),
+    Color(0xFF7B1250),
+    Color(0xFFFF8A1F),
+    Color(0xFF6B3BFF),
+)
+
+/** Satu putaran mesh sutra Replay; frekuensinya bulat, jadi loop-nya menyambung. */
+private const val REPLAY_SILK_PERIOD_MS = 8_000
+
+private fun silkWarp(p: Float): Float {
+    val tau = 2f * PI.toFloat()
+    return p +
+        0.34f * sin(tau * 2f * p + 0.7f) / (tau * 2f) +
+        0.22f * sin(tau * 3f * p + 2.1f) / (tau * 3f) +
+        0.14f * sin(tau * 5f * p + 4.0f) / (tau * 5f)
+}
+
+/** Replay card cover: warm orange silk with a soft red fold that drifts slowly. */
+@Composable
+private fun ReplayYearArt(year: Int, modifier: Modifier = Modifier) {
+    // Read only inside the draw block, so each frame just redraws the canvas.
+    val phase = loopPhase(REPLAY_SILK_PERIOD_MS)
+    Box(modifier.background(Color(0xFFFF8A00))) {
+        Canvas(Modifier.fillMaxSize().then(RetainedArt)) {
+            val w = size.width
+            val h = size.height
+            val angle = phase.value * 2f * PI.toFloat()
+            val a = sin(angle)
+            val b = cos(angle)
+
+            // Upper sheet: deep orange into golden yellow.
+            drawRect(
+                Brush.linearGradient(
+                    listOf(Color(0xFFFF8500), Color(0xFFFFA000), Color(0xFFFFB400)),
+                    start = Offset.Zero,
+                    end = Offset(w, h * 0.35f),
+                ),
+            )
+
+            val startY = h * (0.335f + 0.018f * a)
+            val c1 = Offset(w * 0.30f, h * (0.385f + 0.030f * b))
+            val c2 = Offset(w * (0.66f + 0.04f * a), h * (0.345f - 0.030f * a))
+            val endY = h * (0.265f + 0.022f * b)
+            val crease = Path().apply {
+                moveTo(-w * 0.1f, startY)
+                cubicTo(c1.x, c1.y, c2.x, c2.y, w * 1.1f, endY)
+            }
+            val lower = Path().apply {
+                addPath(crease)
+                lineTo(w * 1.1f, h)
+                lineTo(-w * 0.1f, h)
+                close()
+            }
+
+            // Soft shadow above the fold, built from layered strokes (works without blur).
+            for (i in 8 downTo 1) {
+                drawPath(
+                    crease,
+                    Color(0xFFFF3D00).copy(alpha = 0.07f),
+                    style = Stroke(width = h * 0.014f * i, cap = StrokeCap.Round),
+                )
+            }
+
+            // Lower sheet: red at the fold, melting back into orange.
+            drawPath(
+                lower,
+                Brush.verticalGradient(
+                    0f to Color(0xFFFF2E0A),
+                    0.22f to Color(0xFFFF4A05),
+                    0.60f to Color(0xFFFF6A00),
+                    1f to Color(0xFFFF8F00),
+                    startY = h * 0.27f,
+                    endY = h,
+                ),
+            )
+
+            // Amber light rising from the right edge.
+            drawRect(
+                Brush.radialGradient(
+                    listOf(Color(0xE6FFAA00), Color.Transparent),
+                    center = Offset(w * (1.02f + 0.06f * b), h * (0.56f + 0.08f * a)),
+                    radius = w * 0.75f,
+                ),
+            )
+            // Red depth on the left that breathes against it.
+            drawRect(
+                Brush.radialGradient(
+                    listOf(Color(0x99FF1E12), Color.Transparent),
+                    center = Offset(w * (0.05f + 0.10f * a), h * (0.55f + 0.06f * b)),
+                    radius = w * 0.70f,
+                ),
+            )
+            // Slow golden sheen on the upper sheet.
+            drawRect(
+                Brush.radialGradient(
+                    listOf(Color(0x80FFD21F), Color.Transparent),
+                    center = Offset(w * (0.62f + 0.22f * b), h * (0.08f + 0.05f * a)),
+                    radius = w * 0.65f,
+                ),
+            )
+            // Thin glint riding the fold.
+            drawPath(
+                crease,
+                Brush.horizontalGradient(
+                    0f to Color.Transparent,
+                    (0.68f + 0.12f * a) to Color(0x66FFD27A),
+                    1f to Color.Transparent,
+                    startX = 0f,
+                    endX = w,
+                ),
+                style = Stroke(width = h * 0.006f, cap = StrokeCap.Round),
+            )
+        }
+        // A light shade at the foot keeps the artist names readable.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.60f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.28f),
+                    ),
+                ),
+        )
+    }
+}
+
+/** "Replay" large over "'26", the tagline and top artists at the foot, as on Apple Music. */
+@Composable
+private fun ReplayYearOverlay(text: CardText, modifier: Modifier) {
+    val name = remember(text.title) { text.title.substringBefore(' ') }
+    val tail = remember(text.title) { text.title.substringAfter(' ', "") }
+    val footer = if (text.subtitle.isNotBlank()) {
+        stringResource(Res.string.top_pick_replay_more, text.subtitle)
+    } else {
+        text.eyebrow
+    }
+    BoxWithConstraints(modifier) {
+        // Ukuran dan posisi teks mengikuti lebar/tinggi kartu, jadi proporsinya sama di semua layar.
+        val cardWidth = maxWidth
+        val cardHeight = maxHeight
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val nameSize = with(density) { (cardWidth * 0.135f).toSp() }
+        val yearSize = with(density) { (cardWidth * 0.50f).toSp() }
+        val lineStyle = androidx.compose.ui.text.style.LineHeightStyle(
+            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
+        )
+        Wordmark(
+            logoHeight = 14.dp,
+            fontSize = 16.sp,
+            color = Color.White,
+            gap = 2.dp,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp),
+        )
+        Text(
+            text = name,
+            color = Color.White,
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = nameSize,
+                lineHeight = nameSize,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.8).sp,
+                lineHeightStyle = lineStyle,
+            ),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(start = cardWidth * 0.05f, top = cardHeight * 0.21f),
+        )
+        if (tail.isNotEmpty()) {
+            Text(
+                text = tail,
+                color = Color.White,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = yearSize,
+                    lineHeight = yearSize,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = (-2).sp,
+                    lineHeightStyle = lineStyle,
+                ),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(start = cardWidth * 0.04f, top = cardHeight * 0.35f),
+            )
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .fillMaxHeight(0.26f)
+                .background(Color.Black.copy(alpha = 0.22f))
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = footer,
+                color = Color.White.copy(alpha = 0.94f),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                ),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

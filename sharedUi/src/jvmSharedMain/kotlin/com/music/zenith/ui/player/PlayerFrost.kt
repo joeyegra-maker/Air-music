@@ -46,7 +46,12 @@ interface PlayerFrost {
      * Paints this — a drawer, a popup card — in [shape], with what
      * [frostSource]'s still under it blurred, under [fill].
      */
+    @Composable
     fun Modifier.frostPanel(shape: Shape, fill: Color): Modifier
+
+    /** [frostPanel] dengan saturasi frost diatur; platform tanpa kontrol saturasi mengabaikannya. */
+    @Composable
+    fun Modifier.frostPanel(shape: Shape, fill: Color, saturation: Float): Modifier = frostPanel(shape, fill)
 
     /** The platform's glass rim along this panel's edge; nothing where it has no glass. */
     @Composable

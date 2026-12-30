@@ -33,9 +33,18 @@ import org.jetbrains.compose.resources.stringResource
  * baris di bawahnya ("Chill" / "Mix"), dan satu baris artis di kaki kartu.
  */
 
+/**
+ * Klip video loop untuk sampul sebuah mix: (judul mix, boleh bergerak, modifier),
+ * mengembalikan true bila klip untuk mix itu digambar. Android yang mengisinya.
+ */
+val LocalMixVideoBackground =
+    androidx.compose.runtime.staticCompositionLocalOf<(@Composable (String, Boolean, Modifier) -> Boolean)?> { null }
+
 /** Latar cairan; Android memasok AGSL lewat [LocalMixCoverBackground], lainnya mesh gradient. */
 @Composable
 fun MixFluidArt(title: String, modifier: Modifier = Modifier) {
+    val clip = LocalMixVideoBackground.current
+    if (clip != null && clip(title, LocalArtworkMotion.current, modifier)) return
     val palette = remember(title) { mixContrastPalette(mixPalette(title)) }
     val background = LocalMixCoverBackground.current
     val motion = LocalArtworkMotion.current
@@ -83,14 +92,16 @@ fun mixSeed(title: String): Float {
 }
 
 /** Deskripsi singkat per jenis mix, dipakai kalau mix tidak punya subtitle (daftar artis). */
-private fun mixDescription(title: String): String {
+fun mixDescription(title: String): String {
     val t = title.lowercase()
     return when {
-        "new music" in t || "new release" in t -> "Fresh releases picked for you, updated often."
+        "new music" in t || "new release" in t -> "Discover new music from artists we think you'll like."
         "chill" in t -> "Laid-back tracks to unwind to, picked from what you love."
         "friends" in t -> "Songs to share with friends, tuned to your taste."
         "get up" in t -> "High-energy tracks to get you moving."
         "favorite" in t -> "The songs you keep coming back to, all in one mix."
+        "heavy rotation" in t -> "The songs you have had on repeat lately."
+        "essentials" in t -> "The songs that define your taste."
         "replay" in t -> "Your recent listening, ready to play again."
         else -> "A mix made just for you, from the music you love."
     }
@@ -133,12 +144,13 @@ fun MixCoverOverlay(title: String, subtitle: String, modifier: Modifier = Modifi
             Modifier.align(Alignment.Center).padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // Tanpa kata "Mix" (New Music, Heavy Rotation): tiap kata satu baris, seperti Apple Music.
             Text(
-                text = name,
+                text = if (tail == null) name.replace(' ', '\n') else name,
                 color = Color.White,
                 style = style.copy(fontWeight = FontWeight.Bold),
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = if (tail == null) 3 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (tail != null) {

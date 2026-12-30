@@ -351,7 +351,24 @@ object ListeningStats {
                     .forEach { month -> read(month.toString())?.let(merged::add) }
             }
         }
-        merged.toSummary(period, today).also {
+        // Which artists were already known before this period began, for Discovery.
+        // Only a month or a year has a "before" worth asking about.
+        val firstRecorded = months().firstOrNull()?.toString()
+        val known: Set<String>? = if (period == ReplayPeriod.THIS_MONTH || period == ReplayPeriod.THIS_YEAR) {
+            val start = months().filter { period.covers(it, today) }.minOrNull()
+            val seen = HashSet<String>()
+            if (start != null) {
+                months().filter { it < start }.forEach { month ->
+                    read(month.toString())?.artists?.forEach {
+                        seen.add((primaryArtist(it.name) ?: it.name).lowercase(Locale.ROOT))
+                    }
+                }
+            }
+            seen
+        } else {
+            null
+        }
+        merged.toSummary(period, today, known, firstRecorded).also {
             cached = Cached(period, version, facts, today, it)
         }
     }
@@ -377,20 +394,14 @@ object ListeningStats {
     // ── Housekeeping ────────────────────────────────────────────────────────
 
     /**
-     * Keeps the folder to [KEEP_MONTHS] and each bucket to its entry caps.
+     * Keeps each bucket to its entry caps. Months themselves are never deleted.
      *
-     * Both are the same bet: what survives is what was actually listened to, so
-     * eviction is by time played rather than by recency. A track heard once in
+     * What survives is what was actually listened to, so eviction is by time
+     * played rather than by recency. A track heard once in
      * passing is the first thing out of a full bucket, and it was never going to
      * appear on any page this data exists to draw.
      */
     private fun prune() {
-        val existing = months()
-        if (existing.size > KEEP_MONTHS) {
-            existing.take(existing.size - KEEP_MONTHS).forEach {
-                File(directory, "$it.json").delete()
-            }
-        }
         val bucket = open ?: return
         bucket.tracks.trimTo(MAX_TRACKS) { it.ms }
         bucket.artists.trimTo(MAX_NAMES) { it.ms }
@@ -535,6 +546,12 @@ object ListeningStats {
         val albumDays = HashMap<String, DayStats>()
         var earliest: String? = null
 
+        /** One entry per merged month, in the order the months were added. */
+        val monthly = ArrayList<MonthStat>()
+
+        /** The earliest month each lead artist appears in, keyed by lowercase name. */
+        val firstSeen = HashMap<String, String>()
+
         fun add(bucket: StoredBucket) {
             bucket.tracks.forEach { entry ->
                 tracks.merge(entry.id, entry.copy()) { a, b -> a.also { it.absorb(b) } }
@@ -553,6 +570,28 @@ object ListeningStats {
                 days[date] = (days[date] ?: 0L) + ms
             }
             if (earliest == null || bucket.month < earliest!!) earliest = bucket.month
+            if (bucket.tracks.isNotEmpty()) {
+                val topTrack = bucket.tracks.maxByOrNull { it.ms }
+                val topArtist = bucket.artists.maxByOrNull { it.ms }
+                val topArtistName = topArtist?.let { primaryArtist(it.name) ?: it.name }
+                monthly.add(
+                    MonthStat(
+                        month = bucket.month,
+                        ms = bucket.tracks.sumOf { it.ms },
+                        plays = bucket.tracks.sumOf { it.plays },
+                        topArtist = topArtistName,
+                        topArtistArt = topArtistName?.let { ArtistFacts.imageFor(it) } ?: topArtist?.art,
+                        topSong = topTrack?.title,
+                        topSongArtist = topTrack?.artist?.takeIf { it.isNotBlank() },
+                        art = topTrack?.art,
+                    ),
+                )
+            }
+            bucket.artists.forEach { entry ->
+                val key = (primaryArtist(entry.name) ?: entry.name).lowercase(Locale.ROOT)
+                val seen = firstSeen[key]
+                if (seen == null || bucket.month < seen) firstSeen[key] = bucket.month
+            }
         }
 
         /** Add all day-level sub-buckets for weekly queries. */
@@ -594,7 +633,19 @@ object ListeningStats {
             }
         }
 
-        fun toSummary(period: ReplayPeriod, today: LocalDate): ReplaySummary {
+        /**
+         * @param known lowercase names of artists heard in months before this
+         *   period, or null when "new" has no meaning for the period (a week, or
+         *   all time).
+         * @param firstMonth the first month this device recorded anything. Artists
+         *   first seen then are not called new: first recorded is not first heard.
+         */
+        fun toSummary(
+            period: ReplayPeriod,
+            today: LocalDate,
+            known: Set<String>? = null,
+            firstMonth: String? = null,
+        ): ReplaySummary {
             // For weekly mode, compute per-entity totals from day-level sub-buckets.
             val weekRange = if (period.needsDayFilter()) period.range(today) else null
 
@@ -749,6 +800,16 @@ object ListeningStats {
                     )
                 }
 
+            val newArtists = if (known == null) {
+                emptyList()
+            } else {
+                rankedArtists.filter { artist ->
+                    val key = artist.title.lowercase(Locale.ROOT)
+                    val first = firstSeen[key]
+                    first != null && first != firstMonth && key !in known
+                }
+            }
+
             val busiest = days.entries.maxByOrNull { it.value }
             return ReplaySummary(
                 period = period,
@@ -767,6 +828,8 @@ object ListeningStats {
                 distinctAlbums = mergedAlbums.size,
                 since = earliest,
                 anchor = today,
+                monthly = monthly.toList(),
+                newArtists = newArtists,
             )
         }
     }
@@ -845,8 +908,7 @@ object ListeningStats {
     /** How far down the artist chart a page opening will send lookups for. */
     private const val ARTISTS_TO_RESOLVE = 15
 
-    /** Three years, which is longer than "all time" means to most people. */
-    private const val KEEP_MONTHS = 36
+
 
     /**
      * Per-month caps. Generous enough that nobody reaches them by listening,
@@ -1012,6 +1074,20 @@ data class RankedEntry(
 /** A song row, which keeps the whole [Song] so tapping it can play it. */
 data class RankedSong(val song: Song, val ms: Long, val plays: Int)
 
+/** One calendar month of a Replay: its totals and the face of that month. */
+data class MonthStat(
+    /** `YYYY-MM`. */
+    val month: String,
+    val ms: Long,
+    val plays: Int,
+    val topArtist: String?,
+    val topArtistArt: String?,
+    val topSong: String?,
+    val topSongArtist: String?,
+    /** Sleeve of the month's most played track. */
+    val art: String?,
+)
+
 /** How far back a Replay reaches. */
 enum class ReplayPeriod(val chip: String) {
     THIS_WEEK("This week"),
@@ -1085,6 +1161,10 @@ data class ReplaySummary(
     val since: String?,
     /** The day this month or year was read around: today, or an earlier one picked by the listener. */
     val anchor: LocalDate = LocalDate.now(),
+    /** Listening per calendar month, oldest first; empty for a week. */
+    val monthly: List<MonthStat> = emptyList(),
+    /** Artists first heard inside this period, most played first; empty when that cannot be told. */
+    val newArtists: List<RankedEntry> = emptyList(),
 ) {
     val minutes: Long get() = totalMs / 60_000
     val hours: Long get() = totalMs / 3_600_000

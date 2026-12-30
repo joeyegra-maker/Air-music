@@ -530,6 +530,40 @@ class PlaybackService : MediaLibraryService() {
     private val audioManager by lazy { getSystemService(AudioManager::class.java) }
     private val bluetoothTracker by lazy { BluetoothAudioTracker(this) }
     private var currentAudioInputFormat: Format? = null
+
+    /**
+     * Set when the listener (or their sleep timer / volume-zero rule) paused,
+     * so a Bluetooth connection must not resume it. Disconnect pauses from
+     * ExoPlayer itself do not set this.
+     */
+    private var manuallyPaused = false
+
+    /**
+     * Bluetooth sinks already connected. Registering [outputDeviceCallback]
+     * reports every connected device as "added", which must not start playback.
+     */
+    private val connectedBluetoothSinks = HashSet<Int>()
+
+    /** When the latest Bluetooth sink connected, in elapsed realtime; 0 if none has. */
+    private var lastBluetoothConnectAt = 0L
+
+    private fun isBluetoothAudioOutput(info: AudioDeviceInfo): Boolean =
+        info.isSink && AudioRouting.kindOf(info.type) == AudioRouting.Kind.BLUETOOTH
+
+    private fun resumeAfterBluetoothAudioConnects(added: Array<out AudioDeviceInfo>) {
+        val fresh = added.filter { isBluetoothAudioOutput(it) && connectedBluetoothSinks.add(it.id) }
+        if (fresh.isEmpty()) return
+        lastBluetoothConnectAt = android.os.SystemClock.elapsedRealtime()
+        if (!AppSettings.autoPlayOnBluetoothConnection.value || manuallyPaused) return
+        // Never start a party or a Cast receiver, and never play over a call.
+        if (ListenTogether.state.value.inParty || speakers.active) return
+        if (audioManager?.mode != AudioManager.MODE_NORMAL) return
+        val p = mediaSession?.player ?: return
+        if (p.currentMediaItem == null || p.playWhenReady || p.playbackState == Player.STATE_ENDED) return
+        if (p.playbackState == Player.STATE_IDLE) p.prepare()
+        p.play()
+    }
+
     private val outputDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) {
             // Plugging something in moves the music to it. Always — a choice
@@ -538,6 +572,7 @@ class PlaybackService : MediaLibraryService() {
             // picker for "go back to following the system", so a stuck choice
             // would be a picker that had quietly broken the obvious behaviour.
             AudioRouting.forget()
+            resumeAfterBluetoothAudioConnects(addedDevices)
             requestOutputReconfiguration()
         }
         override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) {
@@ -545,6 +580,7 @@ class PlaybackService : MediaLibraryService() {
             // Left set, its id matches nothing — and ids are reused, so it
             // would eventually match whatever device the framework hands that
             // number to next. See [AudioRouting].
+            removedDevices.forEach { connectedBluetoothSinks.remove(it.id) }
             if (removedDevices.any { it.id == AudioRouting.selectedId.value }) {
                 AudioRouting.forget()
             }
@@ -706,8 +742,17 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             val window = boundedContextWindow ?: return@launch
             if (snapshot.contextToken != boundedContextToken) return@launch
+            val extended = snapshot.songs.size > window.canonicalSize
             window.extendTo(snapshot.songs.size)
             boundedContextRequest?.let { BoundedContextRequests.publish(it, snapshot) }
+            val exoPlayer = player
+            if (extended && window.isShuffleEnabled && exoPlayer != null) {
+                if (ListenTogether.state.value.inParty || crossfade?.isTransitioning() == true) {
+                    boundedEditState = BoundedQueueEdits.requestRefresh(boundedEditState)
+                } else {
+                    replaceBoundedUpcoming(exoPlayer, window)
+                }
+            }
             player?.let(::saveBoundedContextSnapshot)
             scheduleBoundedContextTopUp()
         }
@@ -1753,6 +1798,9 @@ class PlaybackService : MediaLibraryService() {
         // to be audible. Without it a crossfade would audibly change EQ halfway
         // through, and again at every handoff.
         sparePlayer.audioSessionId = exoPlayer.audioSessionId
+        audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            ?.filter(::isBluetoothAudioOutput)
+            ?.forEach { connectedBluetoothSinks.add(it.id) }
         audioManager?.registerAudioDeviceCallback(outputDeviceCallback, null)
         applyOutputRoute()
 
@@ -1841,6 +1889,7 @@ class PlaybackService : MediaLibraryService() {
             .setId(SESSION_ID)
             .setSessionActivity(sessionActivity())
             .setSessionExtras(transportSlotReservations())
+            .setBitmapLoader(com.music.zenith.data.LocalArtBitmapLoader(this))
             .build()
         refreshCustomLayouts()
 
@@ -1867,6 +1916,7 @@ class PlaybackService : MediaLibraryService() {
         player,
         crossfade,
         onUserIntent = { partySync?.onLocalIntent() },
+        onManualPlaybackState = { playing -> manuallyPaused = !playing },
         deferPlayToParty = { partySync?.shouldDeferPlay() == true },
         lockedTransport = { playing -> partySync?.onLockedTransport(playing) == true },
         cast = speakers,
@@ -2045,6 +2095,11 @@ class PlaybackService : MediaLibraryService() {
             loopRegion = { item, durationMs, from, to, rate ->
                 item.localConfiguration?.uri?.let { uri ->
                     trackAnalyzer.loopRegion(item.mediaId, uri, durationMs / 1000.0, from, to, rate)
+                }
+            },
+            previewRegion = { item, durationMs, from, to, rate ->
+                item.localConfiguration?.uri?.let { uri ->
+                    trackAnalyzer.previewRegion(item.mediaId, uri, durationMs / 1000.0, from, to, rate)
                 }
             },
             syncedLines = ::loopMixLyrics,
@@ -3853,6 +3908,7 @@ class PlaybackService : MediaLibraryService() {
         // moment the track the user meant has finished. REPEAT counts
         // too, or the timer would never fire with repeat-one on.
         if (ended && SleepTimer.afterTrack.value) {
+            manuallyPaused = true
             exoPlayer.pause()
             SleepTimer.cancel()
         }
@@ -6799,6 +6855,7 @@ class PlaybackService : MediaLibraryService() {
         // So whatever read-ahead writes for these can be named in the Cached
         // songs folder; its own requests carry nothing but an id.
         AudioCache.noteSongs(upcomingSongs)
+        prefetchNextCanvas(upcomingSongs.firstOrNull())
         val request = upcomingSongs.map { it.videoId }
         if (request == preferredPrefetchRequest) return
         preferredPrefetchRequest = request
@@ -6818,6 +6875,32 @@ class PlaybackService : MediaLibraryService() {
         }
 
         warm(upcomingSongs)
+    }
+
+    private var nextCanvasJob: Job? = null
+    private var nextCanvasFor: String? = null
+
+    /**
+     * Apple Music membawa URL video dan preview frame di metadata lagu, jadi lagu berikutnya
+     * langsung menampilkan videonya. Di sini canvas dicari lewat provider, jadi pencarian
+     * lagu berikutnya dijalankan selagi lagu sekarang diputar. Saat lagu berganti,
+     * CanvasRepository.cached() sudah menjawab dan klip langsung dimuat, bukan cover statis dulu.
+     */
+    private fun prefetchNextCanvas(song: Song?) {
+        if (song == null || song.videoId == nextCanvasFor) return
+        if (!AppSettings.animatedCanvas.value) return
+        if (AppSettings.meteredConnection.value == true && !AppSettings.canvasOverCellular.value) return
+        nextCanvasFor = song.videoId
+        nextCanvasJob?.cancel()
+        nextCanvasJob = scope.launch {
+            try {
+                CanvasRepository.canvasFor(song)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Dekorasi saja: tidak ketemu itu jawaban yang normal.
+            }
+        }
     }
 
     /** Audio-version lookups running for the music-only setting, by video id. */
@@ -7043,6 +7126,7 @@ class PlaybackService : MediaLibraryService() {
                 if (deadline == null) return@collectLatest
                 val remaining = deadline - SystemClock.elapsedRealtime()
                 if (remaining > 0) delay(remaining)
+                manuallyPaused = true
                 player?.pause()
                 SleepTimer.cancel()
             }
@@ -7070,7 +7154,10 @@ class PlaybackService : MediaLibraryService() {
                         !castPlayback.active &&
                         DacVolume.level.value == null
                     if (phoneOutput && last > 0 && now == 0) {
-                        player?.takeIf { it.playWhenReady }?.pause()
+                        player?.takeIf { it.playWhenReady }?.let {
+                            manuallyPaused = true
+                            it.pause()
+                        }
                     }
                     last = now
                 }
@@ -8427,6 +8514,8 @@ class PlaybackService : MediaLibraryService() {
          * a listener's action from its own corrections. See [PartySync].
          */
         private val onUserIntent: () -> Unit,
+        /** Reports whether the user just started (true) or paused (false) playback. */
+        private val onManualPlaybackState: (Boolean) -> Unit,
         /** @see PartySync.shouldDeferPlay */
         private val deferPlayToParty: () -> Boolean,
         /** @see PartySync.onLockedTransport */
@@ -8800,6 +8889,7 @@ class PlaybackService : MediaLibraryService() {
             // [PartySync.onLockedTransport], which owns that catch-up.
             if (lockedTransport(true)) return
             onUserIntent()
+            onManualPlaybackState(true)
             // Held back only when a party will schedule the start for everyone
             // at once — see [PartySync.shouldDeferPlay], which starts the player
             // itself on the party's instant, and starts it anyway if the party
@@ -8816,6 +8906,7 @@ class PlaybackService : MediaLibraryService() {
         override fun pause() {
             if (lockedTransport(false)) return
             onUserIntent()
+            onManualPlaybackState(false)
             if (cast.active) {
                 cast.pause()
                 return
@@ -8830,12 +8921,14 @@ class PlaybackService : MediaLibraryService() {
         override fun stop() {
             if (locked()) { super.stop(); return }
             onUserIntent()
+            onManualPlaybackState(false)
             super.stop()
         }
 
         override fun setPlayWhenReady(playWhenReady: Boolean) {
             if (lockedTransport(playWhenReady)) return
             onUserIntent()
+            onManualPlaybackState(playWhenReady)
             if (playWhenReady && deferPlayToParty()) return
             if (cast.active) {
                 if (playWhenReady) cast.play() else cast.pause()
@@ -9054,6 +9147,24 @@ class PlaybackService : MediaLibraryService() {
      * Handles browsing and content resolution for Android Auto and other MediaBrowser clients.
      */
     private inner class MediaLibraryCallback : MediaLibrarySession.Callback {
+
+        /**
+         * Many speakers and car kits send PLAY on their own as they connect.
+         * With auto-play off, that one is swallowed.
+         */
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            if (AppSettings.autoPlayOnBluetoothConnection.value || lastBluetoothConnectAt == 0L) return false
+            if (android.os.SystemClock.elapsedRealtime() - lastBluetoothConnectAt > 5_000L) return false
+            if (session.player.playWhenReady) return false
+            @Suppress("DEPRECATION")
+            val key = intent.getParcelableExtra<android.view.KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
+            return key.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY ||
+                key.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
 
         override fun onConnect(
             session: MediaSession,
@@ -9454,7 +9565,10 @@ class PlaybackService : MediaLibraryService() {
             // 2. Fallback to local downloaded songs (offline-ready). Capped, as is
             // the device library below: this answers a headset's play button
             // with nothing queued, which has no use for the whole collection.
-            val downloaded = Downloads.getDownloadedSongs(this@PlaybackService)
+            val downloaded = Downloads.getDownloadedSongs(
+                this@PlaybackService,
+                limit = BoundedQueuePlanner.MAX_PHYSICAL_CONTEXT,
+            )
             if (downloaded.isNotEmpty()) {
                 val items = downloaded.take(BoundedQueuePlanner.MAX_PHYSICAL_CONTEXT).map { it.toMediaItem() }
                 return@future MediaSession.MediaItemsWithStartPosition(

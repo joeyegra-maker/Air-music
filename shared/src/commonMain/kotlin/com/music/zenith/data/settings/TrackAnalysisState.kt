@@ -109,8 +109,12 @@ class MixTransitionView(
     val fadeIn: FloatArray,
     /** Where in the blend, 0..1, the low end changes hands; negative when it does not. */
     val bassSwapAt: Float = -1f,
+    /** Media id kedua lagu; dipakai editor untuk menyimpan pengaturan pasangan ini. Kosong bila tidak diketahui. */
+    val outId: String = "",
+    val inId: String = "",
 ) {
     fun withDecks(outgoing: MixDeck, incoming: MixDeck) = MixTransitionView(
         outgoing, incoming, outStart, outEnd, inStart, inEnd, beats, beatMarks, fadeOut, fadeIn, bassSwapAt,
+        outId, inId,
     )
 }

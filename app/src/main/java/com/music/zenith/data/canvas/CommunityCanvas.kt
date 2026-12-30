@@ -102,6 +102,38 @@ object CommunityCanvas {
         )
     }
 
+    /**
+     * Last-resort clip for a track nobody covered by name: any clip contributed
+     * for another track of the same release. Stricter than [searchAlbum] on purpose,
+     * since it answers for songs the index has no entry for: the album must be
+     * identical once normalised, and an artist credited on the song must be
+     * credited on the entry (no "contains" matching, so "Kim" never meets "Kim Petras").
+     * The result carries no title, so [CanvasArtwork.matches] does not hold it to a song.
+     */
+    fun searchAlbumFallback(album: String, artist: String): CanvasArtwork? {
+        val index = manifest().ifEmpty { return null }
+
+        val wantAlbum = album.stripTags().normalizeForMatch()
+        val wantArtists = splitArtists(artist)
+        if (wantAlbum.isBlank() || wantArtists.isEmpty()) return null
+
+        val hit = index.firstOrNull { entry ->
+            val listed = entry.album.stripTags().normalizeForMatch()
+            if (listed.isBlank() || listed != wantAlbum) return@firstOrNull false
+            val credited = splitArtists(entry.artist)
+            credited.isNotEmpty() && wantArtists.any { it in credited }
+        } ?: return null
+
+        Log.d(TAG, "album fallback hit for '${hit.album}' by '${hit.artist}'")
+        return CanvasArtwork(
+            url = hit.url,
+            title = null,
+            artist = hit.artist,
+            album = hit.album,
+            source = CanvasSource.ZENITH,
+        )
+    }
+
     // Same noise CanvasRepository.cleaned() removes from the playing title
     // ("[From ...]", "(Official Video)", " | ..."). A contributor's full
     // catalogue title must lose it too or it never matches.

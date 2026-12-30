@@ -56,6 +56,7 @@ internal class MotionRuntime {
     var sparkle = true
     var headX = 0f; var headY = 0f; var headRtl = false
     var lastPos = Long.MIN_VALUE
+    var luminaGlow = false
     var idle = -1
     var tick by mutableLongStateOf(0L)
     private val out = HeadOut()
@@ -134,7 +135,8 @@ fun MotionLyricLine(
     inactiveColor: Color,
     activeColor: Color,
     modifier: Modifier = Modifier,
-    sparkle: Boolean = true
+    sparkle: Boolean = true,
+    luminaGlow: Boolean = false
 ) {
     if (words.isEmpty() || text.isEmpty()) {
         BasicText(text = text, modifier = modifier, style = style.copy(color = inactiveColor))
@@ -156,6 +158,7 @@ fun MotionLyricLine(
     }
     val rt = remember(text, words, motionStyle) { MotionRuntime() }
     rt.sparkle = sparkle
+    rt.luminaGlow = luminaGlow
     // Bloom kini digambar langsung per huruf (tanpa RenderEffect) agar tidak ada ghosting.
 
     LaunchedEffect(rt, words) {
@@ -223,6 +226,34 @@ fun MotionLyricLine(
     )
 }
 
+/** Glow Lumina: huruf pada kata yang ditahan menyala bergantian. */
+private fun luminaShadow(rt: MotionRuntime, wordIndex: Int, charIndex: Int, color: Color): Shadow {
+    if (!rt.luminaGlow || rt.lastPos == Long.MIN_VALUE) return Shadow.None
+    val word = rt.words.getOrNull(wordIndex) ?: return Shadow.None
+    val count = word.charEnd - word.charStart
+    val duration = word.endMs - word.startMs
+    if (duration < 1000L || count !in 1..7) return Shadow.None
+
+    val seconds = duration / 1000f
+    val delay = minOf(seconds / count * 0.4f, 0.4f)
+    val life = 2f * seconds / count + 2f * seconds.coerceAtMost(3f)
+    val letter = charIndex - word.charStart
+    val t = ((rt.lastPos - word.startMs) / 1000f - (letter + 1) * delay) / life
+    val curve = when {
+        t <= 0f || t >= 1f -> 0f
+        t < 0.15f -> 0.8f * (t / 0.15f)
+        t < 0.30f -> 0.8f + 0.2f * ((t - 0.15f) / 0.15f)
+        t < 0.60f -> 1f - 0.7f * ((t - 0.30f) / 0.30f)
+        else -> 0.3f * ((1f - t) / 0.40f)
+    }
+    val glow = 0.45f * ((seconds - 1f) / 0.5f).coerceIn(0f, 1f) * curve
+    return if (glow > 0.01f) {
+        Shadow(color = color.copy(alpha = glow), blurRadius = rt.fontPx * 0.15f)
+    } else {
+        Shadow.None
+    }
+}
+
 private fun hash01(n: Int): Float {
     var x = n * 374761393 + 668265263
     x = (x xor (x ushr 13)) * 1274126177
@@ -273,7 +304,12 @@ private fun DrawScope.drawMotion(
         val swc = sw0.coerceIn(0f, 1f)
         val prox0 = 1f - smoothstep(abs(rt.head - lay.charIndex[i] - 1f) / MotionTuning.GlowSpanChars)
         val a = (rt.bloomA[0] * prox0 * (0.35f + 0.65f * swc) * MotionTuning.GlowAlphaScale).coerceIn(0f, 1f)
-        if (a < 0.004f) continue
+        // Kata yang ditahan memakai glow Lumina; kata lain tetap memakai bloom
+        // LiquidFlow supaya tepi sapuannya lembut.
+        val held = rt.luminaGlow && rt.words.getOrNull(lay.wordIndex[i])?.let {
+            it.endMs - it.startMs >= 1000L && it.charEnd - it.charStart in 1..7
+        } == true
+        if (held || a < 0.004f) continue
         val cx = (lay.left[i] + lay.right[i]) / 2f
         val cy = (lay.top[i] + lay.bottom[i]) / 2f + (1f - rt.rise[i]) * riseDist
         val rad = minOf(glowR * (1f + 0.15f * swc), glowMaxR)
@@ -299,7 +335,11 @@ private fun DrawScope.drawMotion(
         val tl = Offset(l, lay.glyphY[i])
         // Dibagi panjang cluster: sapuan melintasi satu grapheme utuh, bukan per code unit.
         val dist = (rt.head - lay.charIndex[i]) / lay.charLen[i]
-        val shadow: Shadow? = null
+        val shadow = if (isCursiveChar(lay.result.layoutInput.text.text[lay.charIndex[i]])) {
+            Shadow.None
+        } else {
+            luminaShadow(rt, lay.wordIndex[i], lay.charIndex[i], active)
+        }
         // Kata sudah selesai dinyanyikan: huruf terakhirnya wajib menyala penuh.
         val wIdx = lay.wordIndex[i]
         val wordDone = wIdx >= 0 && wIdx < rt.words.size &&
@@ -326,11 +366,17 @@ private fun DrawScope.drawMotion(
                         ),
                         layerPaint,
                     )
-                    drawText(g, color = inactive, topLeft = tl)
+                    drawText(g, color = inactive, topLeft = tl, shadow = Shadow.None)
                     canvas.restore()
                 }
             } else {
-                drawText(g, color = inactive, topLeft = tl, blendMode = BlendMode.Plus)
+                drawText(
+                    g,
+                    color = inactive,
+                    topLeft = tl,
+                    shadow = Shadow.None,
+                    blendMode = BlendMode.Plus,
+                )
             }
             val feather = (rt.fontPx * MotionTuning.SweepFeatherEm).coerceAtLeast(1f)
             val rtl = lay.rtl[i]

@@ -16,19 +16,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
-
+import androidx.compose.foundation.shape.RoundedCornerShape
 /**
  * The mini player the expanded player docks into, for a host that has one.
  *
@@ -63,6 +55,20 @@ class PlayerDock {
 
     /** How far the sheet travels from fully open to gone, in pixels. */
     var sheetTravel by mutableFloatStateOf(0f)
+
+    /** Geseran utuh player ke bawah (px) selagi ditarik, tanpa morph. */
+    var slideShift by mutableFloatStateOf(0f)
+
+    /** True: tarikan turun hanya menggeser player; morph baru jalan setelah dilepas. */
+    val slidesWhilePulled: Boolean
+        get() = attached && AppleMotionEngines.current?.dockSwiftMorph == true
+
+    /** Seberapa jauh halaman belakang ikut mundur, termasuk selagi player digeser. */
+    fun stackFraction(): Float {
+        val open = openFraction()
+        if (slideShift <= 0f || originH <= 0) return open
+        return open * (1f - slideShift / originH).coerceIn(0f, 1f)
+    }
 
     /**
      * Whether the player on screen takes part. Only its portrait shape does —
@@ -100,6 +106,13 @@ class PlayerDock {
     }
 
     internal fun miniArtCorner(): Dp = miniArtCorner
+
+    /** Jarak tepi atas cover mini dari tepi atas pill (px), atau null kalau belum terukur. */
+    internal fun miniArtInset(): Float? {
+        val art = miniArtOnScreen() ?: return null
+        val pill = miniPillInWindow() ?: return null
+        return (art.top - windowOrigin.y - pill.top).coerceAtLeast(0f)
+    }
 
     // ---- Morph: the mini player's pill and the full player are ONE surface ----
     // The pill's rect (at rest, without the pull lift) is where the player
@@ -154,41 +167,6 @@ class PlayerDock {
         return if (top != null && top > 1f) top else sheetTravel
     }
 
-    internal fun measureWindow(coordinates: LayoutCoordinates) {
-        if (originW == coordinates.size.width && originH == coordinates.size.height) return
-        val offset = offset() ?: return
-        originW = coordinates.size.width
-        originH = coordinates.size.height
-        windowOrigin = coordinates.localToScreen(Offset.Zero) - Offset(0f, offset.toInt().toFloat())
-    }
-
-    /**
-     * The player's visible rect this frame, in the player box's own pixels, or
-     * null when it is fully open (no clip at all) or there is no pill to grow
-     * from. Left and right close in on the pill, the bottom rises to meet it,
-     * and the corners round off to the pill's: one shape changing size.
-     */
-    internal fun morph(size: Size): PlayerMorph? {
-        val pill = miniPillInWindow() ?: return null
-        val offset = offset() ?: return null
-        val travel = pill.top
-        if (travel <= 1f) return null
-        val progress = (1f - offset / travel).coerceIn(0f, 1f)
-        if (progress >= 1f) return null
-        // Sama dengan [panelBounds]: lebar menyusul lebih cepat dari naiknya,
-        // jadi tidak ada celah di kiri dan kanan layar selagi di-drag.
-        val wideX = (progress / PANEL_WIDE_AT).coerceIn(0f, 1f)
-        val wide = 1f - (1f - wideX) * (1f - wideX)
-        val left = pill.left * (1f - wide)
-        val right = size.width - (size.width - pill.right) * (1f - wide)
-        val bottom = (pill.bottom + (size.height - pill.bottom) * progress - offset).coerceAtLeast(1f)
-        return PlayerMorph(
-            rect = Rect(left, 0f, right.coerceAtLeast(left + 1f), bottom),
-            corner = pill.height / 2f * (1f - progress),
-            progress = progress,
-        )
-    }
-
     // ---- The one panel: pill and player as a single container ----
 
     /**
@@ -210,6 +188,19 @@ class PlayerDock {
      * blur yang sama, bukan warna solid, lalu baru berganti ke kaca di dekat pill.
      */
     var panelBlur by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+
+    /** Gaya blur [panelBlur]: sama dengan latar player utama (Apple Music blur), supaya tidak berganti saat drag. */
+    var panelBlurApple by mutableStateOf(false)
+
+    /** Cover mentah untuk swirl Apple Music, sama dengan `motionSource` latar player utama. */
+    var panelBlurSource by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+
+    /** Id lagu pemilik [panelBlur] dan [panelBlurSource]; tetap ada setelah player ditutup. */
+    var panelBlurKey by mutableStateOf<String?>(null)
+
+    /** Frame swirl terakhir dari latar player utama, dan [panelBlurSource] tempat ia dirender. */
+    var panelBlurFrame: androidx.compose.ui.graphics.ImageBitmap? = null
+    var panelBlurFrameSource: androidx.compose.ui.graphics.ImageBitmap? = null
 
     /** From the panel's root, once placed: where its window starts on screen. */
     fun panelPlaced(coordinates: LayoutCoordinates) {
@@ -242,10 +233,9 @@ class PlayerDock {
             return Rect(0f, offset, window.width, window.height + offset)
         }
         val progress = (1f - offset / pill.top).coerceIn(0f, 1f)
-        // Lebar panel menyusul lebih cepat dari naiknya, seperti Apple Music:
-        // sudut layar sudah tertutup sebelum setengah jalan.
-        val wideX = (progress / PANEL_WIDE_AT).coerceIn(0f, 1f)
-        val wide = 1f - (1f - wideX) * (1f - wideX)
+        // Lebar mengikuti [panelWideEase]: bawaan menyusul lebih cepat dari naiknya,
+        // mesin privat membuatnya sejalan dengan tinggi.
+        val wide = panelWideEase(progress)
         val left = pill.left * (1f - wide)
         val right = window.width - (window.width - pill.right) * (1f - wide)
         val bottom = pill.bottom + (window.height - pill.bottom) * progress
@@ -255,11 +245,30 @@ class PlayerDock {
     /** 0 on the pill (all glass), 1 once the plain panel has fully covered the glass. */
     fun panelFill(until: Float = PANEL_FILL_UNTIL): Float = (openFraction() / until).coerceIn(0f, 1f)
 
+    fun slideStiffness(): Float? = AppleMotionEngines.current?.dockSpringStiffness()
+
+    fun miniRowAlpha(): Float? = AppleMotionEngines.current?.dockRowAlpha(openFraction())
+
+    /** Batas jarak buka tempat baris mini masih ada di komposisi. */
+    fun miniRowUntil(fallback: Float): Float =
+        if (AppleMotionEngines.current?.dockSwiftMorph == true) 1f else fallback
+
+    fun keepsOpenAfterPull(pulled: Float, velocity: Float, travel: Float): Boolean? =
+        AppleMotionEngines.current?.dockKeepsOpen(pulled, velocity, travel)
+
     /** The panel's corner radius this frame: the pill's, rounding off to square. */
     fun panelCornerPx(sheetCornerPx: Float = 0f): Float {
         val pill = miniPillInWindow() ?: return 0f
         if (pill.top <= 1f) return 0f
         val progress = (1f - (offset() ?: 0f) / pill.top).coerceIn(0f, 1f)
+        AppleMotionEngines.current
+            ?.dockPanelCornerPx(
+                // Selagi digeser utuh, sudut layar tetap membulat.
+                if (slideShift > 0f) progress.coerceAtMost(0.997f) else progress,
+                pill.height / 2f,
+                sheetCornerPx,
+            )
+            ?.let { return it }
         val pillCorner = pill.height / 2f * (1f - progress)
         // Seperti sheet Apple Music: sudut atas tetap membulat selagi panel
         // naik, baru rata di ujung ketika panel menutupi seluruh layar.
@@ -350,49 +359,11 @@ private const val PANEL_WIDE_AT = 0.8f
  * Dipakai juga oleh cover yang terbang ke/dari mini player, supaya cover turun
  * dan naik selaras dengan panel, tidak mendahului atau tertinggal darinya.
  */
-internal fun panelWideEase(t: Float): Float {
-    val x = (t / PANEL_WIDE_AT).coerceIn(0f, 1f)
-    return 1f - (1f - x) * (1f - x)
-}
-
-internal class PlayerMorph(val rect: Rect, val corner: Float, val progress: Float)
-
-private class MorphShape(private val rect: Rect, private val corner: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
-        Outline.Rounded(RoundRect(rect, CornerRadius(corner, corner)))
-}
-
-/**
- * Clips the player to a rounded rect that grows from the mini player's pill to
- * the whole window as the sheet opens (and shrinks back as it closes), with a
- * dark fill that comes up quickly so the pill reads as turning into the player.
- * Read in the graphics layer and draw only: no recomposition per frame.
- * No-op without a dock, and once the player is fully open.
- */
-fun Modifier.playerMorph(dock: PlayerDock?): Modifier {
-    if (dock == null) return this
-    return this
-        .onGloballyPositioned { dock.measureWindow(it) }
-        .graphicsLayer {
-            val morph = dock.morph(size)
-            if (morph != null) {
-                shape = MorphShape(morph.rect, morph.corner)
-                clip = true
-                // Until the player has placed itself, its first frame would
-                // show full-size UI inside the pill.
-                alpha = if (!dock.attached && morph.progress < 0.02f) 0f else 1f
-            } else {
-                clip = false
-                alpha = 1f
-            }
-        }
-        .drawBehind {
-            val morph = dock.morph(size) ?: return@drawBehind
-            drawRect(Color(0xFF151517).copy(alpha = (morph.progress * 4f).coerceIn(0f, 1f)))
-        }
-}
-
-
+internal fun panelWideEase(t: Float): Float =
+    AppleMotionEngines.current?.dockPanelWide(t) ?: run {
+        val x = (t / PANEL_WIDE_AT).coerceIn(0f, 1f)
+        1f - (1f - x) * (1f - x)
+    }
 
 /**
  * Leaves the page undrawn while the portrait player fully covers it: its own
@@ -407,15 +378,38 @@ fun Modifier.playerMorph(dock: PlayerDock?): Modifier {
 @Composable
 fun Modifier.skipDrawWhenPlayerCovers(dock: PlayerDock?): Modifier {
     val covered by remember(dock) {
-        derivedStateOf { dock != null && dock.attached && dock.openFraction() >= 1f }
+        derivedStateOf {
+            dock != null && dock.attached && dock.openFraction() >= 1f && dock.slideShift <= 0f
+        }
     }
     return drawWithContent { if (!covered) drawContent() }
 }
 
 /**
- * The page behind the player stays at full size while the player comes up over
- * it; there is no zoom-out. Kept as a no-op so the call site in MainActivity
- * does not have to change.
+ * The page behind the player steps back as the player comes up over it, the way
+ * iOS stacks a sheet: a little smaller, a little lower, corners rounded. The
+ * curves live in the private motion engine; without it (or with Reduce animation,
+ * which passes no dock) this stays a no-op. Read in the layer block from the
+ * dock's open fraction, so a pull follows the finger and nothing recomposes.
  */
-@Suppress("UNUSED_PARAMETER")
-fun Modifier.recedeBehindPlayer(dock: PlayerDock?): Modifier = this
+fun Modifier.recedeBehindPlayer(dock: PlayerDock?): Modifier {
+    // Halaman tidak lagi mengecil/turun/membulat saat player naik (default dan Swift animation).
+    @Suppress("ConstantConditionIf")
+    if (true) return this
+    val engine = AppleMotionEngines.current ?: return this
+    if (dock == null) return this
+    return graphicsLayer {
+        if (!dock.attached) return@graphicsLayer
+        val t = dock.stackFraction()
+        if (t <= 0f) return@graphicsLayer
+        val scale = engine.stackScale(t)
+        scaleX = scale
+        scaleY = scale
+        translationY = engine.stackShiftDp(t) * density
+        val corner = engine.stackCornerDp(t) * density
+        if (corner > 0f) {
+            shape = RoundedCornerShape(corner)
+            clip = true
+        }
+    }
+}

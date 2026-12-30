@@ -7,7 +7,6 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
@@ -88,6 +87,10 @@ object Innertube {
     private const val MUSIC_BASE = "https://music.youtube.com/youtubei/v1"
     private const val MUSIC_ORIGIN = "https://music.youtube.com"
     private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
+
+    /** The plain youtube.com client, used only by [webNext] for the "Most replayed" curve. */
+    private const val WEB_CLIENT_VERSION = "2.20260708.00.00"
+    private const val WEB_CLIENT_ID = "1"
 
     /**
      * Fallback WEB_REMIX version, used until [SessionScope] reads the live one
@@ -199,6 +202,24 @@ object Innertube {
 
     /** Protobuf-in-base64; always this shape, and nothing else in there is. */
     private val VISITOR_DATA = Regex("""Cg[A-Za-z0-9_%-]{40,}""")
+
+    /**
+     * An anonymous visitor id, kept apart from [visitorData]. visionOS sends no
+     * cookie, and YouTube answers it 400 FAILED_PRECONDITION when it is handed
+     * an id bound to the signed-in session, so [PlayabilityLog] swaps this in.
+     */
+    @Volatile
+    var anonymousVisitorId: String? = null
+        private set
+
+    suspend fun ensureAnonymousVisitorData(): String? {
+        anonymousVisitorId?.let { return it }
+        runCatching { fetchVisitorData() }
+            .onFailure { Log.w(TAG, "could not mint an anonymous visitor id: ${it.message}") }
+            .getOrNull()
+            ?.let { anonymousVisitorId = it }
+        return anonymousVisitorId
+    }
 
     // ---- Which account is this, exactly -------------------------------------
 
@@ -748,6 +769,39 @@ object Innertube {
         put("videoId", videoId)
         put("playlistId", "RDAMVM$videoId")
         put("isAudioOnly", true)
+    }
+
+    /**
+     * youtube.com's own `next` answer for [videoId], asked anonymously as the
+     * plain WEB client. Only youtube.com's watch page carries the "Most
+     * replayed" heat markers the Replay uses to start each clip on the part of
+     * the song people actually come for. No cookie, no account: it must not
+     * leave a watch-page visit in the listener's history.
+     */
+    suspend fun webNext(videoId: String): JsonObject = withRetry(attempts = 2) {
+        client.post("$YOUTUBE_ORIGIN/youtubei/v1/next") {
+            contentType(ContentType.Application.Json)
+            parameter("prettyPrint", "false")
+            header("User-Agent", WEB_USER_AGENT)
+            header("Origin", YOUTUBE_ORIGIN)
+            header("Referer", "$YOUTUBE_ORIGIN/")
+            header("X-YouTube-Client-Name", WEB_CLIENT_ID)
+            header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+            header("Accept-Language", acceptLanguageHeader)
+            setBody(
+                buildJsonObject {
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", "WEB")
+                            put("clientVersion", WEB_CLIENT_VERSION)
+                            put("hl", currentLanguage)
+                            put("gl", currentRegion)
+                        }
+                    }
+                    put("videoId", videoId)
+                },
+            )
+        }.body<JsonObject>()
     }
 
     /**

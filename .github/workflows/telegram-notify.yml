@@ -21,6 +21,9 @@ permissions:
 
 jobs:
   notify:
+    # Set the repo variable PUSH_NOTIFY to "off" to mute branch pushes only.
+    # Tag pushes (releases) are always announced.
+    if: github.event_name != 'push' || github.ref_type == 'tag' || vars.PUSH_NOTIFY != 'off'
     runs-on: ubuntu-latest
     steps:
       - name: Send Telegram message

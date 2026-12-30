@@ -29,8 +29,6 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.Log
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import kotlin.math.max
 
 /**
  * Decodes a region of a cached track to mono float PCM, for [TrackAnalyzer].
@@ -113,11 +111,16 @@ object AudioDecoder {
         endSeconds: Double,
         abort: () -> Boolean = { false },
     ): Pair<Pcm, Double>? {
-        val chunks = ArrayList<FloatArray>()
-        val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _ ->
-            chunks += toMono(buffer, info, channels)
-        } ?: return null
-        return Pcm(flatten(chunks), decoded.first) to decoded.second
+        val pcm = newAccumulator(stereo = false) ?: return null
+        try {
+            val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _ ->
+                append(pcm, buffer, info, channels)
+            } ?: return null
+            val samples = NativePcm.nativeTake(pcm, 0) ?: return null
+            return Pcm(samples, decoded.first) to decoded.second
+        } finally {
+            NativePcm.nativeDestroy(pcm)
+        }
     }
 
     /**
@@ -134,12 +137,17 @@ object AudioDecoder {
         endSeconds: Double,
         abort: () -> Boolean = { false },
     ): Pair<StereoPcm, Double>? {
-        val left = ArrayList<FloatArray>()
-        val right = ArrayList<FloatArray>()
-        val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _ ->
-            toStereo(buffer, info, channels, left, right)
-        } ?: return null
-        return StereoPcm(flatten(left), flatten(right), decoded.first) to decoded.second
+        val pcm = newAccumulator(stereo = true) ?: return null
+        try {
+            val decoded = decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, _ ->
+                append(pcm, buffer, info, channels)
+            } ?: return null
+            val left = NativePcm.nativeTake(pcm, 0) ?: return null
+            val right = NativePcm.nativeTake(pcm, 1) ?: return null
+            return StereoPcm(left, right, decoded.first) to decoded.second
+        } finally {
+            NativePcm.nativeDestroy(pcm)
+        }
     }
 
     /**
@@ -155,18 +163,22 @@ object AudioDecoder {
         onChunk: (samples: FloatArray, atSeconds: Double, sampleRate: Int) -> Unit,
     ): Pair<Double, Double>? =
         decodeRaw(source, startSeconds, endSeconds, abort) { buffer, info, channels, rate ->
-            onChunk(toMono(buffer, info, channels), info.presentationTimeUs / 1_000_000.0, rate)
+            onChunk(monoChunk(buffer, info, channels), info.presentationTimeUs / 1_000_000.0, rate)
         }
 
-    /** Concatenates the decoded chunks into one contiguous buffer. */
-    private fun flatten(chunks: List<FloatArray>): FloatArray {
-        val samples = FloatArray(chunks.sumOf { it.size })
-        var offset = 0
-        for (chunk in chunks) {
-            chunk.copyInto(samples, offset)
-            offset += chunk.size
+    /** Opens a Rust-side PCM accumulator; null if it could not be allocated. */
+    private fun newAccumulator(stereo: Boolean): Long? =
+        NativePcm.nativeCreate(stereo).takeIf { it != 0L }
+
+    /**
+     * Hands one 16-bit PCM output buffer to the accumulator, which downmixes
+     * (mono) or splits (planar stereo) it on the Rust side. A failure aborts
+     * the decode through [decodeRaw]'s catch, like any other decode error.
+     */
+    private fun append(handle: Long, buffer: ByteBuffer, info: MediaCodec.BufferInfo, channels: Int) {
+        check(NativePcm.nativeAppend(handle, buffer, info.offset, info.size, channels)) {
+            "Native PCM append failed"
         }
-        return samples
     }
 
     /**
@@ -288,61 +300,11 @@ object AudioDecoder {
         }
     }
 
-    /** Downmixes one 16-bit PCM output buffer to mono float in [-1, 1]. */
-    private fun toMono(buffer: ByteBuffer, info: MediaCodec.BufferInfo, channels: Int): FloatArray {
-        val safeChannels = max(1, channels)
-        val shorts = buffer.duplicate().apply {
-            order(ByteOrder.LITTLE_ENDIAN)
-            position(info.offset)
-            limit(info.offset + info.size)
-        }.asShortBuffer()
-        val frames = shorts.remaining() / safeChannels
-        val mono = FloatArray(frames)
-        val frame = ShortArray(safeChannels)
-        for (index in 0 until frames) {
-            shorts.get(frame, 0, safeChannels)
-            var sum = 0
-            for (value in frame) sum += value
-            mono[index] = (sum / safeChannels.toFloat()) / 32768f
+    /** Downmixes one 16-bit PCM output buffer to mono float in [-1, 1], in Rust. */
+    private fun monoChunk(buffer: ByteBuffer, info: MediaCodec.BufferInfo, channels: Int): FloatArray =
+        checkNotNull(NativePcm.nativeMonoChunk(buffer, info.offset, info.size, channels)) {
+            "Native PCM downmix failed"
         }
-        return mono
-    }
-
-    /**
-     * Splits one 16-bit PCM output buffer into planar left/right float in
-     * [-1, 1], appending each to its own accumulator.
-     *
-     * A mono source is widened by giving both sides the same samples, and
-     * anything above two channels keeps only the first two: the model's input
-     * is stereo, and a downmix of a 5.1 track would put the centre channel —
-     * where the vocal usually is — into both sides at half level, which is
-     * the opposite of helpful for telling a vocal apart from the bed.
-     */
-    private fun toStereo(
-        buffer: ByteBuffer,
-        info: MediaCodec.BufferInfo,
-        channels: Int,
-        left: MutableList<FloatArray>,
-        right: MutableList<FloatArray>,
-    ) {
-        val safeChannels = max(1, channels)
-        val shorts = buffer.duplicate().apply {
-            order(ByteOrder.LITTLE_ENDIAN)
-            position(info.offset)
-            limit(info.offset + info.size)
-        }.asShortBuffer()
-        val frames = shorts.remaining() / safeChannels
-        val leftChunk = FloatArray(frames)
-        val rightChunk = FloatArray(frames)
-        val frame = ShortArray(safeChannels)
-        for (index in 0 until frames) {
-            shorts.get(frame, 0, safeChannels)
-            leftChunk[index] = frame[0] / 32768f
-            rightChunk[index] = (if (safeChannels > 1) frame[1] else frame[0]) / 32768f
-        }
-        left += leftChunk
-        right += rightChunk
-    }
 
     private fun MediaFormat.intOrNull(key: String): Int? = if (containsKey(key)) getInteger(key) else null
 }

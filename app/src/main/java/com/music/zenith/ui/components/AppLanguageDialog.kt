@@ -84,6 +84,7 @@ fun AppLanguageDialog(
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(ALERT_CORNER)
     val motion = rememberMacOSPopupState(onClosed = onDismiss)
+    val jelly = rememberJellyMenuTouch()
     // Full script tag (zh-Hant / zh-Hans preserved); legacy bare "zh" reads as Simplified.
     val currentLanguage = com.music.zenith.data.LocaleTags.normalizeAppTag(
         AppCompatDelegate.getApplicationLocales().get(0)?.toLanguageTag()
@@ -105,6 +106,9 @@ fun AppLanguageDialog(
             modifier = Modifier
                 .width(ALERT_WIDTH)
                 .macOSPopupMotion(motion)
+                .jellyPopIn(animateIn = false)
+                .iosMenuJelly(jelly, 0.5f, 0.5f)
+                .iosMenuTouchHost(jelly, Color.Transparent, swallowDrag = false)
                 .clip(shape)
                 .alertSurface(hazeState, frosted = true, shape = shape)
                 // Swallows the tap before it reaches the scrim behind, so

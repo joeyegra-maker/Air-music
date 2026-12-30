@@ -2,8 +2,6 @@ package com.music.zenith.ui.components
 
 import com.music.zenith.R
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -25,18 +23,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -63,29 +52,11 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
-import com.music.zenith.data.model.ROW_ART_PX
-import com.music.zenith.data.model.Song
-import com.music.zenith.data.model.artworkAt
-import com.music.zenith.playback.MusicOnlyPlayback
-import com.music.zenith.data.settings.AppSettings
 import com.music.zenith.sharedui.resources.Res as SharedRes
 import com.music.zenith.sharedui.resources.ic_player_next
 import com.music.zenith.sharedui.resources.ic_player_pause
 import com.music.zenith.sharedui.resources.ic_player_play
-import com.music.zenith.ui.components.thumbnailBorder
-import com.music.zenith.ui.haptics.Haptic
-import com.music.zenith.ui.haptics.rememberHaptics
 import com.music.zenith.ui.player.PlayerDock
-import com.music.zenith.ui.player.AndroidMusicVideo
-import com.music.zenith.ui.player.rememberShowsPicture
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.animation.core.animateDpAsState
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
-import dev.chrisbanes.haze.materials.HazeMaterials
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,68 +64,6 @@ import org.jetbrains.compose.resources.painterResource
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.tanh
-
-/**
- * The transport buttons' touch target. Material's default 48dp is what a bar
- * this slim is really made of, so it sets the height on its own.
- */
-private val GLYPH_SLOT = 40.dp
-
-/**
- * The play and skip glyphs themselves.
- *
- * Deliberately grown inside [GLYPH_SLOT] rather than by growing the slot: the
- * slot is level with the 40dp artwork opposite it, and it is the taller of the
- * two that sets the row's height — so a bigger slot would make the whole bar
- * taller, which is not what a bigger glyph is being asked for. At 32 there is
- * still 4dp of clearance to the slot's edge on every side.
- */
-private val GLYPH_SIZE = 32.dp
-
-/** The spinner that stands in for the play glyph, kept in proportion to it. */
-private val SPINNER_SIZE = 22.dp
-
-/**
- * The gap between the two transport controls.
- *
- * Material asks for at least 8dp between adjacent touch targets, and these had
- * none: two [GLYPH_SLOT] boxes sharing an edge, so the boundary between "pause"
- * and "skip" was a line with nothing either side of it. What space there looked
- * to be was only the margin each glyph keeps inside its own slot, and a thumb
- * lands on a target's edge far more often than it lands on a glyph's.
- *
- * Taken from the title's width rather than the bar's height, so nothing above
- * or below it moves.
- */
-private val TRANSPORT_GAP = 8.dp
-
-/**
- * Vertical padding, which with the 40dp artwork sets the bar's height at 56dp
- * and so its pill radius at 28.
- */
-private val ROW_PADDING_VERTICAL = 8.dp
-
-/**
- * Horizontal padding, deliberately larger than the vertical.
- *
- * A pill's ends are semicircles, so the edge nearest the artwork is not the
- * one beside it but the one curving away above and below it. At the artwork's
- * top corner that edge has already come 8.4dp in from the left — level with
- * where square corners would have put the whole side. Padding the ends by the
- * vertical figure would leave the artwork touching the curve; 12 clears it
- * with room, and reads as centred rather than jammed into the round.
- */
-private val ROW_PADDING_HORIZONTAL = 12.dp
-
-/**
- * The artwork's corner, on the 8dp every other thumbnail in the app carries.
- *
- * It used to be 7, picked so the bar's corner could sit concentric with it.
- * A pill has no corner to be concentric with — its radius is whatever half the
- * height happens to be — so that constraint is gone and the artwork can go
- * back to matching [SongRow].
- */
-private val ART_CORNER = 8.dp
 
 /** Distance that makes a horizontal drag an intentional track change. */
 private val TRACK_SWIPE_THRESHOLD = 72.dp
@@ -458,191 +367,6 @@ internal fun Modifier.playerDockPill(dock: PlayerDock?): Modifier {
         // The player's panel is standing where this pill is: it is one surface
         // with it, so the pill stands aside rather than show under it.
         .graphicsLayer { alpha = if (dock.panelShown) 0f else 1f }
-}
-
-/** The mini player's cover for a music video: 16:9 at the cover's 40dp height. */
-private val VIDEO_ART_WIDTH = 71.dp
-
-/** Frosted mini player that rides just above the floating tab bar. */
-@OptIn(ExperimentalHazeMaterialsApi::class)
-@Composable
-fun MiniPlayer(
-    song: Song,
-    isPlaying: Boolean,
-    isLoading: Boolean,
-    hazeState: HazeState,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit,
-    onExpand: () -> Unit,
-    /** @see com.music.zenith.data.listentogether.ListenTogether.State.controlsLocked */
-    controlsLocked: Boolean = false,
-    onBlockedControl: () -> Unit = {},
-    /** Where the player's artwork lands when it closes into this bar. */
-    dock: PlayerDock? = null,
-    /** Dragging the bar up into the player. */
-    pull: MiniPlayerPull? = null,
-    modifier: Modifier = Modifier,
-) {
-    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val haptics = rememberHaptics()
-    // Solid cover over the frost while the player is up; it fades out after the
-    // player closes so the bar's colour eases in instead of popping.
-    val surfaceCover by animateFloatAsState(
-        targetValue = if (dock?.panelShown == true) 1f else 0f,
-        animationSpec = tween(durationMillis = 450),
-        label = "miniSurfaceCover",
-    )
-    // percent rather than a dp figure, so the corner stays exactly half the
-    // height if the row's contents ever change it — which is what keeps a pill
-    // a pill instead of a rounded rectangle. Same idiom as [FloatingBottomBar]
-    // directly below it, so the two shapes are the same family.
-    val shape = RoundedCornerShape(percent = 50)
-    Box(
-        modifier = modifier
-            .padding(horizontal = BAR_GUTTER)
-            .playerDockPill(dock)
-            // Ahead of the surface, so a pull lifts the whole of it, frost and all.
-            .miniPlayerGestures(
-                pull = pull,
-                onNext = {
-                    haptics.play(Haptic.SkipNext)
-                    com.music.zenith.ui.components.TrackFlow.hint(true)
-                    onNext()
-                },
-                onPrevious = {
-                    haptics.play(Haptic.SkipPrevious)
-                    com.music.zenith.ui.components.TrackFlow.hint(false)
-                    onPrevious()
-                },
-                locked = controlsLocked,
-                onBlocked = onBlockedControl,
-            )
-            .then(Modifier.navLightShadow(shape))
-            .clip(shape)
-            .then(
-                if (reduceDynamicBlur) {
-                    Modifier.background(MaterialTheme.colorScheme.surface)
-                } else {
-                    Modifier.optimizedHazeEffect(
-                        state = hazeState,
-                        style = HazeMaterials.thin(MaterialTheme.colorScheme.surface),
-                    )
-                },
-            )
-            .border(0.5.dp, navEdgeColor(), shape)
-            // Deliberately silent: the whole bar is the target, so it catches
-            // stray taps meant for the page behind it, and the sheet rising is
-            // its own confirmation. The glyphs on it still buzz.
-            .clickable(onClick = onExpand),
-    ) {
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = surfaceCover }
-                .background(MaterialTheme.colorScheme.surface),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = ROW_PADDING_HORIZONTAL,
-                    vertical = ROW_PADDING_VERTICAL,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // A music video plays here at its own 16:9, as the web player's
-            // mini player does, rather than cropped into the square cover.
-            val hasPicture = rememberShowsPicture(song)
-            val artWidth by animateDpAsState(
-                targetValue = if (
-                    hasPicture && !VideoThumbnails.square &&
-                    !AppSettings.stillVideoCovers.value
-                ) VIDEO_ART_WIDTH else 40.dp,
-                label = "miniArtWidth",
-            )
-            Box(
-                modifier = Modifier
-                    .size(width = artWidth, height = 40.dp)
-                    .playerDockArt(dock, ART_CORNER)
-                    .clip(RoundedCornerShape(ART_CORNER))
-                    .thumbnailBorder(RoundedCornerShape(ART_CORNER))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                AsyncImage(
-                    model = rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                // A music video keeps playing in the cover's place, cropped to
-                // it, as the web player's mini player does — the full player,
-                // when it is up, takes the picture over.
-                if (hasPicture) {
-                    AndroidMusicVideo(
-                        videoId = song.videoId,
-                        fit = false,
-                        onRenderedChanged = {},
-                        modifier = Modifier.fillMaxSize(),
-                        priority = 0,
-                    )
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            TrackTextSwitch(song, Modifier.weight(1f)) { shown ->
-                Column {
-                    // The badge in the artist line's colour and a long line faded
-                    // out at its end, as on the glass bar's mini player.
-                    ExplicitSongTitle(
-                        song = shown,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        badgeColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fadeOverflow = true,
-                    )
-                    FadingLine(
-                        text = shown.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (isLoading) {
-                Box(Modifier.size(GLYPH_SLOT), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.onBackground,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(SPINNER_SIZE),
-                    )
-                }
-            } else {
-                MiniPlayerPlayPauseButton(
-                    isPlaying = isPlaying,
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    slot = GLYPH_SLOT,
-                    glyphSize = GLYPH_SIZE,
-                    onClick = {
-                        haptics.play(if (isPlaying) Haptic.Pause else Haptic.Resume)
-                        onPlayPause()
-                    },
-                )
-            }
-            Spacer(Modifier.width(TRANSPORT_GAP))
-            // Faded and inert rather than removed while the host holds the
-            // controls, so the bar keeps its shape — see [controlsLocked].
-            MiniPlayerNextButton(
-                tint = MaterialTheme.colorScheme.onBackground
-                    .copy(alpha = if (controlsLocked) 0.3f else 1f),
-                enabled = !controlsLocked,
-                slot = GLYPH_SLOT,
-                onClick = {
-                    haptics.play(Haptic.SkipNext)
-                    com.music.zenith.ui.components.TrackFlow.hint(true)
-                    onNext()
-                },
-            )
-        }
-    }
 }
 
 private val NEXT_GLYPH_SIZE = 25.dp

@@ -15,7 +15,18 @@ import com.music.zenith.ui.components.continuous
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.zenith.data.settings.AppSettings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.LocalContentColor
+import com.music.zenith.ui.components.popupShadeAlpha
+import com.music.zenith.ui.components.playerPopupShadeAlpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -30,10 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.lerp
 import com.music.zenith.data.settings.AccentColor
 import com.music.zenith.data.settings.AppFont
-
-// Apple Music's signature red. No longer the primary accent, but kept for the
-// spots (Replay's rank badge) that want that specific red regardless of theme.
-val AccentRed = Color(0xFFFA2D48)
 
 // Apple Music's accent: tab bar, active glyphs, sliders, links, selected states.
 val AppleRed = Color(0xFFFA243C)
@@ -236,6 +243,15 @@ fun ZenithTheme(
             backgroundColor = scheme.primary.copy(alpha = 0.3f),
         )
     }
+    // Kegelapan popup mengikuti tema aktif.
+    val shadeLight by AppSettings.popupGlassShade.collectAsStateWithLifecycle()
+    val shadeDark by AppSettings.popupGlassShadeDark.collectAsStateWithLifecycle()
+    // Dibaca saat komposisi supaya perubahan slider memicu rekomposisi.
+    val popupShade = if (darkTheme) shadeDark else shadeLight
+    SideEffect {
+        popupShadeAlpha = popupShade
+        playerPopupShadeAlpha = shadeDark
+    }
     MaterialTheme(
         colorScheme = scheme,
         typography = when (font) {
@@ -252,6 +268,33 @@ fun ZenithTheme(
             LocalTextSelectionColors provides selection,
             content = content,
         )
+    }
+}
+
+/** Paints an artist page with the dark scheme when the setting asks for it. */
+@Composable
+fun ArtistPageTheme(isArtist: Boolean, content: @Composable () -> Unit) {
+    val alwaysDark by AppSettings.artistPageAlwaysDark.collectAsStateWithLifecycle()
+    val accent by AppSettings.accentColor.collectAsStateWithLifecycle()
+    val force = isArtist && alwaysDark
+    val scheme = if (force) DarkColors.withAccent(accent, true) else MaterialTheme.colorScheme
+    MaterialTheme(
+        colorScheme = scheme,
+        typography = MaterialTheme.typography,
+        shapes = MaterialTheme.shapes,
+    ) {
+        CompositionLocalProvider(
+            LocalContentColor provides if (force) scheme.onBackground else LocalContentColor.current,
+        ) {
+            // The window behind is still light, so the dark floor is painted here.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (force) Modifier.background(scheme.background) else Modifier),
+            ) {
+                content()
+            }
+        }
     }
 }
 

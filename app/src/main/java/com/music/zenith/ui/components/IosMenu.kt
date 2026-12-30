@@ -7,6 +7,10 @@ import com.music.zenith.ui.components.backdrop.Backdrop
 import com.music.zenith.ui.components.backdrop.drawBackdrop
 import com.music.zenith.ui.components.backdrop.effects.blur
 import com.music.zenith.ui.components.backdrop.effects.colorControls
+import com.music.zenith.ui.components.backdrop.effects.lens
+import com.music.zenith.ui.components.backdrop.highlight.Highlight
+import com.music.zenith.ui.components.backdrop.highlight.HighlightStyle
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -41,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -76,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.zenith.data.settings.AppSettings
+import com.music.zenith.data.settings.GlassBarMetrics
 import com.music.zenith.ui.components.backdrop.backdrops.SnapshotBackdrop
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.flow.first
@@ -114,8 +120,8 @@ private val LightMenu = IosMenuColors(
     dark = false,
     fill = Color(0xFFF6F6F7),
     rim = Color.Black.copy(alpha = 0.06f),
-    label = Color(0xFF1A1A1A),
-    secondaryLabel = Color(0xFF1A1A1A).copy(alpha = 0.55f),
+    label = Color.Black,
+    secondaryLabel = Color.Black.copy(alpha = 0.55f),
     separator = Color.Black.copy(alpha = 0.09f),
     pressed = Color.Black.copy(alpha = 0.07f),
 )
@@ -162,37 +168,78 @@ fun Modifier.iosMenuPanel(
     frostAlpha: Float? = null,
     /** Menambah rim Liquid Glass app di tepi panel. */
     glassRim: Boolean = true,
+    /** Tint abu-abu netral ala Apple Music (hanya tema gelap dan saat frost aktif). */
+    neutralTint: Boolean = false,
+    /** Tint netral versi gelap pekat untuk tema aplikasi gelap (abu terang dipakai di tema terang). */
+    darkNeutral: Boolean = false,
 ): Modifier {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    // Backdrop kaca hanya direkam saat Liquid Glass aktif. Saat mati, popup memakai
+    // frost datar ala navbar non-glass (Haze + hairline), bukan kaca refraksi.
+    val glassOn = LocalLiquidGlassEnabled.current && isGlassSupported()
     val blurs = translucent && !reduceDynamicBlur
     // A page snapshot draws nothing until its still has landed, which on a
     // busy page can take longer than the menu waits. Over it the slab alone
     // is 20% see-through and the page shows crisp through it, so the page's
     // live haze (or the opaque slab) stands in until the still is in.
     val stillMissing = backdrop is SnapshotBackdrop && !backdrop.hasStill
-    val backdropFrost = blurs && backdrop != null && isGlassSupported() && !stillMissing
+    val backdropFrost = glassOn && blurs && backdrop != null && !stillMissing
     val hazeFrost = blurs && !backdropFrost && hazeState != null
-    val fill = fillOverride ?: if (backdropFrost || hazeFrost) {
-        colors.fill.copy(alpha = frostAlpha ?: if (colors.dark) 0.80f else 0.72f)
+    // Tint netral: pelat abu terang semi-transparan di atas frost yang saturasinya
+    // diturunkan. Tanpa frost (blur dikurangi / still belum ada) slab tetap charcoal.
+    val grayTint = glassOn && neutralTint && fillOverride == null && (backdropFrost || hazeFrost)
+    val frostFill = if (grayTint) {
+        if (darkNeutral) NeutralDarkGlassFill else NeutralGlassFill
+    } else {
+        colors.fill
+    }
+    val navTint = navGlassTint(colors.dark)
+    val fill = fillOverride ?: if (glassOn && (backdropFrost || hazeFrost)) {
+        navTint
+    } else if (backdropFrost || hazeFrost) {
+        frostFill.copy(
+            alpha = if (!glassOn) FLAT_MENU_FROST_ALPHA else frostAlpha ?: if (grayTint) {
+                if (darkNeutral) 0.55f else 0.50f
+            } else if (colors.dark) {
+                0.80f
+            } else {
+                0.72f
+            },
+        )
     } else {
         colors.fill
     }
     val shadowed = if (castsShadow) iosMenuShadow() else this
     val surface = if (hazeFrost) {
-        val style = remember(colors, fill) { menuFrost(colors.fill, alpha = fill.alpha) }
+        val style = remember(colors, fill) {
+            menuFrost(if (glassOn && fillOverride == null) fill else frostFill, alpha = fill.alpha)
+        }
         shadowed.clip(IosMenuShape).optimizedHazeEffect(state = hazeState, style = style)
     } else if (backdropFrost) {
-        shadowed.menuBackdropFrost(backdrop, IosMenuShape, fill)
+        // Resep kaca yang sama persis dengan nav bar, termasuk slider glass app.
+        liquidGlass(
+            shape = RoundedCornerShape(30.dp),
+            source = backdrop,
+            clarityOverride = popupGlassClarity(),
+            customOverride = popupGlassCustom(),
+            edgeDepth = GlassBarMetrics.layout.edgeDepth,
+        )
     } else {
         shadowed.clip(IosMenuShape).background(fill)
     }
-    val clipped = surface.clip(IosMenuShape)
-    val rimmed = if (glassRim) {
-        clipped.liquidGlassRim(RoundedCornerShape(30.dp).continuous())
+    // Half strength in light theme so the dark text stays readable.
+    val clipped = surface.clip(IosMenuShape).popupShade(if (colors.dark) 1f else 0.5f)
+    // liquidGlass sudah membawa rim sendiri; rim dan border tambahan membuatnya beda.
+    if (backdropFrost) return clipped
+    val rimmed = if (glassRim && glassOn) {
+        clipped.liquidGlassRim(
+            RoundedCornerShape(30.dp).continuous(),
+            strength = if (colors.dark) POPUP_RIM_STRENGTH_DARK else 1f,
+        )
     } else {
         clipped
     }
-    return rimmed.border(0.5.dp, rimOverride ?: colors.rim, IosMenuShape)
+    return rimmed.border(0.5.dp, rimOverride ?: if (glassOn) colors.rim else navEdgeColor(), IosMenuShape)
 }
 
 /** The shadow the menu panel casts. */
@@ -208,13 +255,18 @@ fun Modifier.iosMenuShadow(shape: Shape = IosMenuShape): Modifier = shadow(
  * [fill] — the panel's own, and the player's drawers' and popups', so the two
  * are one material (see [com.music.zenith.ui.player.PlayerFrost]).
  */
-fun Modifier.menuBackdropFrost(backdrop: Backdrop, shape: Shape, fill: Color): Modifier = drawBackdrop(
+fun Modifier.menuBackdropFrost(
+    backdrop: Backdrop,
+    shape: Shape,
+    fill: Color,
+    saturation: Float = 1.8f,
+): Modifier = drawBackdrop(
     backdrop = backdrop,
     shape = { shape },
     effects = {
         // iOS menus carry the page's hue through more strongly than the page
         // has it.
-        colorControls(saturation = 1.8f)
+        colorControls(saturation = saturation)
         blur(MENU_BLUR.toPx() * MENU_BACKDROP_SCALE)
     },
     highlight = null,
@@ -226,10 +278,69 @@ fun Modifier.menuBackdropFrost(backdrop: Backdrop, shape: Shape, fill: Color): M
 )
 
 private val MENU_BLUR = 24.dp
+
+/** Abu-abu netral untuk tint menu ala Apple Music: pelat terang semi-transparan di atas frost. */
+private val NeutralGlassFill = Color(0xFF8E8E93)
+
+/** Versi sedikit lebih gelap dari tint netral terang, dipakai saat tema aplikasi gelap. */
+private val NeutralDarkGlassFill = Color(0xFF5C5C61)
+
+/** Saturasi frost untuk tint netral: warna sampul tidak lagi menjadikan menu cokelat atau biru. */
+private const val NEUTRAL_GLASS_SATURATION = 0.4f
 private const val MENU_BACKDROP_SCALE = 0.25f
+
+/** Resolusi sampling kaca refraksi: lebih tajam dari frost menu supaya tepi lensa terbaca. */
+private const val REFRACT_BACKDROP_SCALE = 0.5f
+
+/**
+ * Kaca refraksi bernilai tetap ala popup Apple Music: abu netral, blur sedang,
+ * tepi membias latar, dan rim terang di atas. Sengaja TIDAK membaca pengaturan
+ * glass app (glassCustom, glassClarity, frostedGlass), jadi tampilannya sama
+ * berapa pun slider-nya. Lensa hanya aktif di API 33+; di bawah itu tinggal frost.
+ */
+fun Modifier.refractiveMenuGlass(
+    backdrop: Backdrop,
+    shape: CornerBasedShape,
+    dark: Boolean,
+    /** Warna slab; null memakai abu netral bawaan. */
+    fillOverride: Color? = null,
+): Modifier {
+    val fill = fillOverride ?: (if (dark) NeutralDarkGlassFill else NeutralGlassFill)
+        .copy(alpha = if (dark) 0.50f else 0.42f)
+    val lensOk = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+    val rim = Highlight.Default.copy(
+        width = 0.6.dp,
+        blurRadius = 0.3.dp,
+        alpha = 0.7f,
+        style = HighlightStyle.Default(angle = 90f),
+    )
+    return drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            colorControls(saturation = 0.6f)
+            blur(16.dp.toPx() * REFRACT_BACKDROP_SCALE)
+            if (lensOk) {
+                lens(
+                    refractionHeight = 16.dp.toPx() * REFRACT_BACKDROP_SCALE,
+                    refractionAmount = 24.dp.toPx() * REFRACT_BACKDROP_SCALE,
+                    depthEffect = true,
+                    chromaticAberration = false,
+                )
+            }
+        },
+        highlight = { if (lensOk) rim else null },
+        shadow = null,
+        onDrawSurface = { drawRect(fill) },
+        backdropScale = REFRACT_BACKDROP_SCALE,
+    )
+}
 
 /** The longest a menu waits for its frost's still before growing without it. */
 private const val STILL_WAIT_MS = 150L
+
+/** Pekat slab menu di atas frost Haze saat Liquid Glass mati, supaya isi halaman tidak tembus tajam. */
+private const val FLAT_MENU_FROST_ALPHA = 0.90f
 
 /** Where [IosMenuPopover] settles relative to the button that opened it. */
 enum class IosMenuPlacement {
@@ -345,6 +456,8 @@ fun IosMenuRow(
     enabled: Boolean = true,
     /** Baris lebih rapat (tinggi minimum 36dp) untuk menu pendek. */
     compact: Boolean = false,
+    /** Lebih rapat lagi dari [compact] (tinggi minimum 32dp). */
+    dense: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = iosMenuColors()
@@ -372,12 +485,12 @@ fun IosMenuRow(
                     Modifier
                 },
             )
-            .heightIn(min = if (compact) 36.dp else 44.dp)
+            .heightIn(min = if (dense) 30.dp else if (compact) 36.dp else 44.dp)
             .padding(
                 start = 12.dp,
                 end = 14.dp,
-                top = if (compact) 7.dp else 11.dp,
-                bottom = if (compact) 7.dp else 11.dp,
+                top = if (dense) 3.dp else if (compact) 7.dp else 11.dp,
+                bottom = if (dense) 3.dp else if (compact) 7.dp else 11.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -387,7 +500,7 @@ fun IosMenuRow(
                     imageVector = icon,
                     contentDescription = null,
                     tint = (iconTint ?: foreground).copy(alpha = alpha),
-                    modifier = Modifier.size(21.dp),
+                    modifier = Modifier.size(if (dense) 20.dp else 21.dp),
                 )
             }
         }
@@ -397,8 +510,8 @@ fun IosMenuRow(
                 text = label,
                 color = foreground.copy(alpha = alpha),
                 style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 17.sp,
-                    lineHeight = 21.sp,
+                    fontSize = if (dense) 16.sp else 17.sp,
+                    lineHeight = if (dense) 20.sp else 21.sp,
                     letterSpacing = (-0.3).sp,
                 ),
                 maxLines = 2,
@@ -408,8 +521,8 @@ fun IosMenuRow(
                 Text(
                     text = description,
                     color = colors.secondaryLabel.copy(alpha = colors.secondaryLabel.alpha * alpha),
-                    fontSize = 14.sp,
-                    lineHeight = 17.sp,
+                    fontSize = if (dense) 13.sp else 14.sp,
+                    lineHeight = if (dense) 16.sp else 17.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -457,15 +570,99 @@ fun <T : Any> IosMenuPopover(
     hazeState: HazeState? = null,
     placement: IosMenuPlacement = IosMenuPlacement.Auto,
     dimBackground: Boolean = true,
+    glassRim: Boolean = true,
+    frostAlpha: Float? = null,
+    neutralTint: Boolean = true,
+    startOffset: Dp = 0.dp,
+    morphAlphaRamp: Float? = null,
+    compact: Boolean = false,
+    /** Lebar panel; menu kecil seperti popup artis memakai nilai lebih sempit. */
+    menuWidth: Dp = IosMenuWidth,
+    /** True saat menutup karena sebuah baris dipilih: panel hilang seketika, tanpa animasi menyusut. */
+    instantClose: Boolean = false,
+    content: @Composable (T) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    // Tint netral ala Apple Music: kaca abu-abu, dan saat tema aplikasi terang
+    // teks serta ikon menu berwarna hitam.
+    if (neutralTint && scheme.background.luminance() >= 0.5f) {
+        MaterialTheme(
+            colorScheme = scheme.copy(
+                background = Color.White,
+                onBackground = Color.Black,
+                surface = Color(0xFFF6F6F7),
+                onSurface = Color.Black,
+                surfaceVariant = Color(0xFFE5E5EA),
+                onSurfaceVariant = Color.Black.copy(alpha = 0.55f),
+            ),
+        ) {
+            IosMenuPopoverImpl(
+                item = item,
+                anchor = anchor,
+                onDismiss = onDismiss,
+                backdrop = backdrop,
+                hazeState = hazeState,
+                placement = placement,
+                dimBackground = dimBackground,
+                glassRim = glassRim,
+                frostAlpha = frostAlpha,
+                neutralTint = neutralTint,
+                startOffset = startOffset,
+                morphAlphaRamp = morphAlphaRamp,
+                compact = compact,
+                menuWidth = menuWidth,
+                instantClose = instantClose,
+                content = content,
+            )
+        }
+    } else {
+        IosMenuPopoverImpl(
+            item = item,
+            darkNeutral = true,
+            anchor = anchor,
+            onDismiss = onDismiss,
+            backdrop = backdrop,
+            hazeState = hazeState,
+            placement = placement,
+            dimBackground = dimBackground,
+            glassRim = glassRim,
+            frostAlpha = frostAlpha,
+            neutralTint = neutralTint,
+            startOffset = startOffset,
+            morphAlphaRamp = morphAlphaRamp,
+            compact = compact,
+            menuWidth = menuWidth,
+            instantClose = instantClose,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun <T : Any> IosMenuPopoverImpl(
+    item: T?,
+    anchor: Rect?,
+    onDismiss: () -> Unit,
+    backdrop: Backdrop? = null,
+    hazeState: HazeState? = null,
+    placement: IosMenuPlacement = IosMenuPlacement.Auto,
+    dimBackground: Boolean = true,
     /** Menambah rim Liquid Glass app di tepi panel. */
     glassRim: Boolean = true,
     frostAlpha: Float? = null,
+    /** Tint abu-abu netral ala Apple Music, bukan tint warna sampul. */
+    neutralTint: Boolean = false,
+    /** True bila tema aplikasi gelap: kaca netral dibuat lebih gelap dan pekat. */
+    darkNeutral: Boolean = false,
     /** Shifts an [IosMenuPlacement.AboveStart] panel sideways from the anchor's leading edge; negative is left. */
     startOffset: Dp = 0.dp,
     /** Kecepatan fade-in panel saat morph; null memakai bawaan. Makin kecil makin halus dari tombol. */
     morphAlphaRamp: Float? = null,
     /** Panel lebih pendek: padding atas-bawah panel dikurangi. */
     compact: Boolean = false,
+    /** Lebar panel. */
+    menuWidth: Dp = IosMenuWidth,
+    instantClose: Boolean = false,
     content: @Composable (T) -> Unit,
 ) {
     var last by remember { mutableStateOf<Pair<T, Rect?>?>(null) }
@@ -476,8 +673,14 @@ fun <T : Any> IosMenuPopover(
     val shown = requested ?: last ?: return
     val (menuItem, menuAnchor) = shown
     val open = item != null
+    // Tombol ⋮ atau ⋯ yang membuka panel menyingkir selama panel terbuka (lihat [menuAnchor]).
+    DisposableEffect(open, menuAnchor) {
+        if (open) MenuAnchor.hideTriggerAt(menuAnchor)
+        onDispose { MenuAnchor.showTriggerAt(menuAnchor) }
+    }
 
     val context = LocalContext.current
+    val glassOn = LocalLiquidGlassEnabled.current && isGlassSupported()
     val appReduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val systemAnimationsOff = remember(context) {
         runCatching {
@@ -506,7 +709,7 @@ fun <T : Any> IosMenuPopover(
                 withFrameNanos { }
                 withFrameNanos { }
                 (backdrop as? SnapshotBackdrop)?.takeIf {
-                    isGlassSupported() && !AppSettings.reduceDynamicBlur.value
+                    glassOn && !AppSettings.reduceDynamicBlur.value
                 }?.let { still ->
                     withTimeoutOrNull(STILL_WAIT_MS) { snapshotFlow { still.hasStill }.first { it } }
                 }
@@ -520,7 +723,9 @@ fun <T : Any> IosMenuPopover(
                 },
             )
         } else {
-            if (reduceMotion) {
+            if (instantClose) {
+                progress.snapTo(0f)
+            } else if (reduceMotion) {
                 progress.animateTo(0f, tween(durationMillis = 100, easing = FastOutSlowInEasing))
             } else {
                 progress.animateTo(0f, morphSpec.closeSpring)
@@ -581,6 +786,8 @@ fun <T : Any> IosMenuPopover(
                         castsShadow = false,
                         frostAlpha = frostAlpha,
                         glassRim = glassRim,
+                        neutralTint = neutralTint,
+                        darkNeutral = darkNeutral,
                     )
                     .touchGlow(),
                 propagateMinConstraints = true,
@@ -634,7 +841,7 @@ fun <T : Any> IosMenuPopover(
         val bottom = height - insets.getBottom(this) - 12.dp.roundToPx()
 
         val scrimPlaceable = measurables[0].measure(Constraints.fixed(width, height))
-        val panelWidth = IosMenuWidth.roundToPx().coerceAtMost(width - margin * 2)
+        val panelWidth = menuWidth.roundToPx().coerceAtMost(width - margin * 2)
         val panel = measurables[2].measure(
             Constraints(minWidth = panelWidth, maxWidth = panelWidth, maxHeight = (bottom - top).coerceAtLeast(0)),
         )

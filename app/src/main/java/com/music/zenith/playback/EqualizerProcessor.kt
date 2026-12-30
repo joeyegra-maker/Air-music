@@ -97,6 +97,10 @@ class EqualizerProcessor : BaseAudioProcessor() {
 
     private val limiter = PeakLimiter()
 
+    /** Rust core handle for the Float32 path; 0 means the Kotlin loop below is used. */
+    private var nativeHandle = 0L
+    private val nativeLock = Any()
+
     /**
      * Whether the last float block came out altered. Read by [DspChain] on the
      * audio thread to keep the end-of-chain limiter engaged for as long as
@@ -140,6 +144,7 @@ class EqualizerProcessor : BaseAudioProcessor() {
         running.fill(false)
         limiter.configure(sampleRate)
         snapToTarget()
+        configureNative()
     }
 
     /**
@@ -149,6 +154,8 @@ class EqualizerProcessor : BaseAudioProcessor() {
     fun process(block: AudioBlock) {
         val frameCount = block.frameCount
         if (frameCount == 0 || channelCount < 1 || sampleRate <= 0) return
+
+        if (processNative(block, frameCount)) return
 
         val tuning = target
         if (isFlat(tuning) && isSettled(tuning)) {
@@ -203,9 +210,11 @@ class EqualizerProcessor : BaseAudioProcessor() {
         running.fill(false)
         limiter.reset()
         snapToTarget()
+        flushNative()
     }
 
     override fun onReset() {
+        destroyNative()
         state = FloatArray(0)
         channelGain = FloatArray(0)
         frame = FloatArray(0)
@@ -265,6 +274,58 @@ class EqualizerProcessor : BaseAudioProcessor() {
     }
 
     // ---- Gliding -----------------------------------------------------------
+
+    // ---- Native (Rust) path ------------------------------------------------
+
+    private fun configureNative() {
+        if (!NativeEqualizer.available) return
+        synchronized(nativeLock) {
+            if (nativeHandle == 0L) nativeHandle = NativeEqualizer.nativeCreate()
+            val handle = nativeHandle
+            if (handle == 0L) return
+            val tuning = target
+            val kinds = IntArray(EqLayout.SLOTS) { EqLayout.slots[it].kind.ordinal }
+            val freqs = FloatArray(EqLayout.SLOTS) { EqLayout.slots[it].frequencyHz }
+            NativeEqualizer.nativeConfigure(
+                handle, sampleRate, channelCount, kinds, freqs,
+                tuning.curve.gainsDb, tuning.curve.qs, tuning.curve.preampDb, tuning.balance,
+            )
+        }
+    }
+
+    private fun flushNative() {
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            if (handle == 0L) return
+            val tuning = target
+            NativeEqualizer.nativeFlush(
+                handle, tuning.curve.gainsDb, tuning.curve.qs, tuning.curve.preampDb, tuning.balance,
+            )
+        }
+    }
+
+    private fun destroyNative() {
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            if (handle == 0L) return
+            nativeHandle = 0L
+            NativeEqualizer.nativeDestroy(handle)
+        }
+    }
+
+    /** Runs the block through the Rust core; false means the Kotlin loop must handle it. */
+    private fun processNative(block: AudioBlock, frameCount: Int): Boolean {
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            if (handle == 0L) return false
+            val tuning = target
+            isShaping = NativeEqualizer.nativeProcess(
+                handle, block.samples, frameCount,
+                tuning.curve.gainsDb, tuning.curve.qs, tuning.curve.preampDb, tuning.balance,
+            )
+            return true
+        }
+    }
 
     private fun snapToTarget() {
         val tuning = target

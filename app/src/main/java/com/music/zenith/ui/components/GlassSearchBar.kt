@@ -357,7 +357,7 @@ fun GlassSearchBar(
     DisposableEffect(Unit) {
         onDispose { currentOnSourceMenu(null) }
     }
-    val selectedColor = if (glass && contentColor == Color.White) {
+    val selectedColor = PageChromeAccent.active ?: if (glass && contentColor == Color.White) {
         lerp(MaterialTheme.colorScheme.primary, Color.White, 0.06f)
     } else {
         MaterialTheme.colorScheme.primary

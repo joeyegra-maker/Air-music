@@ -10,6 +10,7 @@
 <a href="LICENSE"><img src="https://img.shields.io/github/license/rezapranata089-bit/Zenith?style=flat-square&amp;labelColor=0d1117&amp;color=ff4d6d" alt="License" /></a>
 <img src="https://img.shields.io/badge/Android-8.0%2B-ff4d6d?style=flat-square&amp;labelColor=0d1117" alt="Android 8.0+" />
 <a href="https://www.reddit.com/r/ZenithMusic/s/gN6chb7onR"><img src="https://img.shields.io/badge/Reddit-r%2FZenithMusic-ff4d6d?style=flat-square&amp;logo=reddit&amp;logoColor=white&amp;labelColor=0d1117" alt="Reddit community" /></a>
+<a href="https://discord.gg/m9pxJuR7j"><img src="https://img.shields.io/badge/Discord-Join%20server-ff4d6d?style=flat-square&amp;logo=discord&amp;logoColor=white&amp;labelColor=0d1117" alt="Discord server" /></a>
 </p>
 
 <a href="https://github.com/rezapranata089-bit/Zenith/releases/latest"><img src="https://img.shields.io/badge/Download%20the%20latest%20APK-ff4d6d?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Download the latest APK" /></a>
@@ -21,6 +22,7 @@
 <a href="#features">Features</a> ·
 <a href="#whats-different-from-bitchord">What's different</a> ·
 <a href="#community">Community</a> ·
+<a href="#support">Support</a> ·
 <a href="#credits">Credits</a>
 </p>
 
@@ -78,7 +80,7 @@
 | | |
 | --- | --- |
 | **Android** | 8.0 or newer |
-| **Architecture** | arm64 |
+| **Architecture** | arm64, armv7 |
 | **Updates** | Checked inside the app |
 
 Past versions and their changes are listed in [Releases](https://github.com/rezapranata089-bit/Zenith/releases).
@@ -150,13 +152,41 @@ Zenith is my personal fork of [BitChord](https://github.com/kushagrasinghx/BitCh
 
 ## Community
 
-Join the discussion, share feedback or ask for help on [r/ZenithMusic](https://www.reddit.com/r/ZenithMusic/s/gN6chb7onR). Bug reports and feature requests are still welcome as [GitHub issues](../../issues).
+Join the discussion, share feedback or ask for help on [r/ZenithMusic](https://www.reddit.com/r/ZenithMusic/s/gN6chb7onR) or our [Discord server](https://discord.gg/m9pxJuR7j). Bug reports and feature requests are still welcome as [GitHub issues](../../issues).
+
+---
+
+## Support
+
+<p align="center">
+  Zenith is free and developed independently.<br>
+  If it is useful to you, your support helps cover the time and effort that go into maintaining and improving it. Thank you! 💜
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/zeuxxi"><img src="https://img.shields.io/badge/Ko--fi-FF5E5B?style=for-the-badge&amp;logo=kofi&amp;logoColor=white" alt="Support on Ko-fi" /></a>
+  <a href="https://sociabuzz.com/zeuxxi/tribe"><img src="https://img.shields.io/badge/SociaBuzz-263238?style=for-the-badge&amp;logo=data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAYAgMAAACHJTXlAAAADFBMVEUAAAB8yEItoOb///9hFo4NAAAAAXRSTlMAQObYZgAAAG5JREFUeNoFwaENwlAABcDjtSRITBWmmioMugrNCCzALoyAJEyAZJQKHKaGpCTNhzvUhDWhJ5YIM3EcbyqdXZeFQVs1m7Mq4iT9oxwS7bcWXsRwmdXPffMp0XjK6HedMisGmtzFe1WEdhIMsCUU/qvsHKceSZ1CAAAAAElFTkSuQmCC" alt="Support on SociaBuzz" /></a>
+  <a href="https://paypal.me/zeuxxi"><img src="https://img.shields.io/badge/PayPal-0070BA?style=for-the-badge&amp;logo=paypal&amp;logoColor=white" alt="Support on PayPal" /></a>
+</p>
+
+<p align="center">
+  <sub>🌍 Ko-fi, SociaBuzz and PayPal for supporters worldwide</sub>
+</p>
+
+<details>
+<summary align="center">Donate with PayPal</summary>
+<p align="center">
+  <img src="assets/paypal-qr.png" width="260" alt="PayPal donation QR code" />
+</p>
+</details>
 
 ---
 
 ## Credits
 
 Zenith is built on top of [BitChord](https://github.com/kushagrasinghx/BitChord) by [kushagrasinghx](https://github.com/kushagrasinghx) and its contributors. Thank you for the foundation.
+
+The **Lumina** lyric animation is adapted from [Morphe](https://github.com/MorpheApp/morphe-patches) (Copyright 2026 Morphe, GPLv3). It was rewritten and modified for Jetpack Compose in Zenith, and is not an official Morphe feature. See [NOTICE-lyrics-animation.txt](NOTICE-lyrics-animation.txt) for the original notice and its terms.
 
 - **Canvas:** [Boidu](https://github.com/boidushya/artwork.boidu.dev) and [m8tec](https://github.com/m8tec/apple-music-animated-artworks).
 - **LiquidFlow** lyric effect: inspired by [Mochy Music](https://github.com/realidkroo/Mochy-Music) by [realidkroo](https://github.com/realidkroo).

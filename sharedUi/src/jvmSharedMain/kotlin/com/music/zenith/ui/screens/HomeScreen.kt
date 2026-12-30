@@ -1,5 +1,6 @@
 package com.music.zenith.ui.screens
 
+import com.music.zenith.data.model.HOME_SLOT_MADE_FOR_YOU
 import com.music.zenith.data.model.HOME_SLOT_MOODS
 import com.music.zenith.data.model.HOME_SLOT_TOP_PICKS
 import com.music.zenith.data.model.HomeLayout
@@ -41,7 +42,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,6 +50,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import com.music.zenith.ui.components.ShelfRow
 import com.music.zenith.ui.components.shelfStagger
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -135,6 +138,10 @@ private fun List<HomeShelf>.withSpeedDialFirst(): List<HomeShelf> {
     return toMutableList().also { it.add(0, it.removeAt(at)) }
 }
 private const val RECENT_TRACKS_PER_COLUMN = 4
+
+/** How much of a shelf stays on the tab before the rest moves behind its arrow. */
+private const val PREVIEW_CARDS = 6
+private const val PREVIEW_TRACKS = RECENT_TRACKS_PER_COLUMN * 2
 
 private val LISTEN_AGAIN_TITLES = listOf("Listen again", "Nghe lại", "もう一度聴く", "Dengarkan lagi", "Putar ulang", "다시 듣기")
 private val SPEED_DIAL_TITLES = listOf(LOCAL_SPEED_DIAL_TITLE, "Speed dial", "Panggilan cepat", "Quay số nhanh", "スピードダイヤル", "스피드 다이얼")
@@ -563,6 +570,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeLayoutSkeleton(
                 recentlyPlayedSkeleton()
                 shown++
             }
+            key == HOME_SLOT_MADE_FOR_YOU -> Unit
             key == HOME_SLOT_MOODS -> if (withMoods) {
                 item(key = "skeleton:slot:$key") { ShelfSkeleton(index = position) }
                 shown++
@@ -647,6 +655,8 @@ fun HomeScreen(
     hideBranding: Boolean = false,
     /** The listener's pinned playlists, as one row above the feed. Null or empty draws nothing. */
     pinnedShelf: HomeShelf? = null,
+    /** Opens a whole shelf as its own page. Null draws every shelf in full. */
+    onShowAll: ((HomeShelf) -> Unit)? = null,
 ) {
     // Top Picks' pictures and motion wait for the feed — see LocalArtworkImages.
     val feedReady = state !is UiState.Loading
@@ -776,8 +786,20 @@ fun HomeScreen(
                         firstIsHero = leadHero,
                         recentsPending = recentlyPlayedLoading,
                         onPlaySongs = onPlaySongs,
+                        onShowAll = onShowAll,
                         homeLayout = homeLayout,
                         topPicksPending = onTopPickClick != null && topPicksWaiting,
+                        madeForYouItem = if (onTopPickClick != null && topPicks?.any { it.inMadeRow() } == true) {
+                            {
+                                MadeForYouShelf(
+                                    picks = topPicks,
+                                    listenerName = listenerName,
+                                    onClick = onTopPickClick,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                         topPicksItem = if (onTopPickClick != null && !topPicks.isNullOrEmpty()) {
                             {
                                 TopPicksShelf(
@@ -849,8 +871,10 @@ fun homeDefaultSlotKeys(
         ordered.forEachIndexed { index, shelf ->
             if (withMoods && index == moodAt) add(HOME_SLOT_MOODS)
             add(homeShelfKey(shelf.title))
+            if (homeShelfKey(shelf.title) == "shelf:listen-again") add(HOME_SLOT_MADE_FOR_YOU)
         }
         if (withMoods && moodAt >= ordered.size) add(HOME_SLOT_MOODS)
+        add(HOME_SLOT_MADE_FOR_YOU)
     }.distinct()
 }
 
@@ -872,11 +896,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
     onMoodClick: ((TopPickMood, String) -> Unit)? = null,
     onMoodsShowAll: () -> Unit = {},
     onPlaySongs: ((List<Song>) -> Unit)? = null,
+    onShowAll: ((HomeShelf) -> Unit)? = null,
     homeLayout: HomeLayout = HomeLayout(),
     /** The Top Picks row, when there is one to draw. Only placed by a custom [homeLayout]. */
     topPicksItem: (@Composable () -> Unit)? = null,
     /** The row is still being built: a custom [homeLayout] holds its slot with a skeleton. */
     topPicksPending: Boolean = false,
+    /** The Playlists Made for You row, placed right after Listen again. */
+    madeForYouItem: (@Composable () -> Unit)? = null,
     /** Recents is still loading: a skeleton holds the slot it will land in. */
     recentsPending: Boolean = false,
     /** [shelves] already carries Recents' slot and the swaps, in the order it is drawn. */
@@ -962,6 +989,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
                     onItemLongPress = onItemLongPress,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
+                    // Listen again shows every song in the row, without an arrow.
+                    onShowAll = onShowAll.takeUnless { isListenAgain || isQuickPicks },
                 )
             } else if (index == 0 && firstIsHero && !isQuickPicks && shelf.layout == ShelfLayout.CARDS) {
                 HeroShelf(
@@ -985,10 +1014,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
                     onItemLongPress = onItemLongPress,
                     currentSong = currentSong,
                     isPlaying = isPlaying,
+                    onShowAll = onShowAll.takeUnless { isListenAgain || isQuickPicks },
                 )
             }
         }
     }
+
+    var madeShown = false
+    fun addMadeForYou() {
+        val row = madeForYouItem ?: return
+        if (madeShown) return
+        madeShown = true
+        item(key = "made-for-you") { row() }
+    }
+    fun isListenAgainShelf(shelf: HomeShelf) =
+        LISTEN_AGAIN_TITLES.any { shelf.title.trim().equals(it, ignoreCase = true) }
 
     if (homeLayout.isCustom) {
         // The listener's own order: Top Picks, Find Your Mood and every shelf are
@@ -996,12 +1036,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
         val entries = buildList<Pair<String, HomeShelf?>> {
             if (topPicksItem != null || topPicksPending) add(HOME_SLOT_TOP_PICKS to null)
             if (onMoodClick != null) add(HOME_SLOT_MOODS to null)
+            if (madeForYouItem != null) add(HOME_SLOT_MADE_FOR_YOU to null)
             ordered.forEach { add(homeShelfKey(it.title) to it) }
         }
         var shelfIndex = 0
         homeLayout.arrange(entries) { it.first }.forEach { (key, shelf) ->
             when {
-                shelf != null -> shelfItem(shelfIndex++, shelf)
+                shelf != null -> {
+                    shelfItem(shelfIndex++, shelf)
+                }
+                key == HOME_SLOT_MADE_FOR_YOU -> addMadeForYou()
                 key == HOME_SLOT_TOP_PICKS -> if (topPicksItem != null) {
                     item(key = "top-picks") { topPicksItem() }
                 } else {
@@ -1020,7 +1064,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
             item(key = "find-your-mood") { FindYourMoodShelf(onMoodClick, onMoodsShowAll) }
         }
         shelfItem(index, shelf)
+        if (isListenAgainShelf(shelf)) addMadeForYou()
     }
+    addMadeForYou()
     if (moodAt >= ordered.size && onMoodClick != null) {
         item(key = "find-your-mood") { FindYourMoodShelf(onMoodClick, onMoodsShowAll) }
     }
@@ -1034,13 +1080,27 @@ internal fun RecentShelf(
     onItemLongPress: ((ShelfItem) -> Unit)?,
     currentSong: Song?,
     isPlaying: Boolean,
+    onShowAll: ((HomeShelf) -> Unit)? = null,
 ) {
     Column(Modifier.padding(bottom = 26.dp)) {
-        RecentSectionHeader(title = localizeShelfTitle(shelf.title), subtitle = localizeShelfSubtitle(shelf.subtitle))
+        val hasMore = onShowAll != null && shelf.items.size > PREVIEW_TRACKS
+        val title = localizeShelfTitle(shelf.title)
+        SectionHeader(
+            title = shelf.title,
+            subtitle = shelf.subtitle,
+            onShowAll = if (hasMore) {
+                { onShowAll?.invoke(shelf.copy(title = title, layout = ShelfLayout.LIST)) }
+            } else {
+                null
+            },
+        )
         val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
         BoxWithConstraints {
             val columnWidth = trackColumnWidth(maxWidth)
-            val recentColumns = remember(shelf.items) { shelf.items.chunked(RECENT_TRACKS_PER_COLUMN) }
+            val recentColumns = remember(shelf.items, hasMore) {
+                val shown = if (hasMore) shelf.items.take(PREVIEW_TRACKS) else shelf.items
+                shown.chunked(RECENT_TRACKS_PER_COLUMN)
+            }
             ShelfRow(
                 contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1070,28 +1130,68 @@ internal fun RecentShelf(
     }
 }
 
+/** A shelf's "Show all" page. Rows and artwork are only composed as they scroll into view. */
 @Composable
-private fun RecentSectionHeader(title: String, subtitle: String) {
-    Column(
-        modifier = Modifier
-            .padding(horizontal = PAGE_GUTTER, vertical = 10.dp)
-            .fillMaxWidth(),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (subtitle.isNotBlank()) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+fun ShelfShowAllPage(
+    shelf: HomeShelf,
+    onItemClick: (ShelfItem) -> Unit,
+    onItemLongPress: (ShelfItem) -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+    currentSong: Song? = null,
+    isPlaying: Boolean = false,
+) {
+    val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
+    val itemKeys = remember(shelf.items) { shelfItemKeys(shelf.items) }
+    if (shelf.layout == ShelfLayout.LIST) {
+        LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = contentPadding) {
+            itemsIndexed(shelf.items, key = { index, _ -> itemKeys[index] }) { _, item ->
+                Column(Modifier.padding(horizontal = PAGE_GUTTER)) {
+                    RecentTrackRow(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onLongPress = { onItemLongPress(item) },
+                        isCurrent = isCurrentItem(item),
+                        isPlaying = isCurrentItem(item) && isPlaying,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 60.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+        }
+    } else {
+        val isVideo = shelf.layout == ShelfLayout.VIDEO
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(if (isVideo) 160.dp else 150.dp),
+            contentPadding = contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = modifier.fillMaxSize().padding(horizontal = PAGE_GUTTER),
+        ) {
+            items(shelf.items) { item ->
+                if (isVideo) {
+                    VideoShelfCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onLongPress = { onItemLongPress(item) },
+                        modifier = Modifier.fillMaxWidth(),
+                        isCurrent = isCurrentItem(item),
+                        isPlaying = isCurrentItem(item) && isPlaying,
+                    )
+                } else {
+                    ShelfCard(
+                        item = item,
+                        onClick = { onItemClick(item) },
+                        onLongPress = { onItemLongPress(item) },
+                        modifier = Modifier.fillMaxWidth(),
+                        isCurrent = isCurrentItem(item),
+                        isPlaying = isCurrentItem(item) && isPlaying,
+                    )
+                }
+            }
         }
     }
 }
@@ -1244,13 +1344,31 @@ internal fun SectionHeader(title: String, subtitle: String = "", onShowAll: (() 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(
-                text = displayTitle,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier.then(
+                    if (onShowAll != null) Modifier.clickable(onClick = onShowAll) else Modifier,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (onShowAll != null) {
+                    Icon(
+                        imageVector = ZenithIcons.ChevronRightBold,
+                        contentDescription = stringResource(Res.string.show_all),
+                        tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .size(24.dp),
+                    )
+                }
+            }
             if (displaySubtitle.isNotBlank()) {
                 Text(
                     text = displaySubtitle,
@@ -1260,16 +1378,6 @@ internal fun SectionHeader(title: String, subtitle: String = "", onShowAll: (() 
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        if (onShowAll != null) {
-            Text(
-                text = stringResource(Res.string.show_all),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clickable(onClick = onShowAll)
-                    .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
-            )
         }
     }
 }
@@ -1645,11 +1753,28 @@ internal fun Shelf(
     leadingCard: (@Composable () -> Unit)? = null,
     currentSong: Song? = null,
     isPlaying: Boolean = false,
+    onShowAll: ((HomeShelf) -> Unit)? = null,
 ) {
     Column(Modifier.padding(bottom = 26.dp)) {
-        SectionHeader(shelf.title, shelf.subtitle)
+        val hasMore = onShowAll != null && shelf.items.size > PREVIEW_CARDS
+        val title = localizeShelfTitle(shelf.title)
+        SectionHeader(
+            title = shelf.title,
+            subtitle = shelf.subtitle,
+            onShowAll = if (hasMore) {
+                {
+                    val layout = if (shelf.layout == ShelfLayout.VIDEO) ShelfLayout.VIDEO else ShelfLayout.CARDS
+                    onShowAll?.invoke(shelf.copy(title = title, layout = layout))
+                }
+            } else {
+                null
+            },
+        )
         val isCurrentItem = shelf.items.playingItemMatcher(currentSong)
-        val itemKeys = remember(shelf.items) { shelfItemKeys(shelf.items) }
+        val shown = remember(shelf.items, hasMore) {
+            if (hasMore) shelf.items.take(PREVIEW_CARDS) else shelf.items
+        }
+        val itemKeys = remember(shown) { shelfItemKeys(shown) }
         ShelfRow(
             state = rememberShelfListState("shelf:${shelf.title}"),
             contentPadding = PaddingValues(horizontal = PAGE_GUTTER),
@@ -1657,7 +1782,7 @@ internal fun Shelf(
         ) {
             leadingCard?.let { card -> item(key = "leading") { card() } }
             itemsIndexed(
-                shelf.items,
+                shown,
                 key = { index, _ -> itemKeys[index] },
                 contentType = { _, _ -> "shelf-card" },
             ) { index, item ->

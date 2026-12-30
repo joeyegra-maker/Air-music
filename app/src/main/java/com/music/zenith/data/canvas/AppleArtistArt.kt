@@ -187,13 +187,19 @@ object AppleArtistArtRepository {
     private fun lookup(artistName: String, key: String, titles: Set<String>): Entry? {
         val search = get(
             "https://itunes.apple.com/search?term=${URLEncoder.encode(artistName, "UTF-8")}" +
-                "&entity=musicArtist&limit=5",
+                "&entity=musicArtist&limit=10",
         ) ?: return null
         val results = JSONObject(search).optJSONArray("results") ?: JSONArray()
-        var page: String? = null
-        for (i in 0 until results.length()) {
+        val pages = mutableListOf<String>()
+        // Nama yang persis sama didahulukan; nama Apple yang diawali nama halaman
+        // ("Noel Gallagher" -> "Noel Gallagher's High Flying Birds") dicoba sesudahnya.
+        // Tetap harus lolos sharesTitles, jadi artis lain bernama mirip tidak terambil.
+        val order = (0 until results.length()).sortedBy { i ->
+            if (results.getJSONObject(i).optString("artistName").normalized() == key) 0 else 1
+        }
+        for (i in order) {
             val r = results.getJSONObject(i)
-            if (r.optString("artistName").normalized() != key) continue
+            if (!r.optString("artistName").normalized().startsWith(key)) continue
             val id = r.optLong("artistId").takeIf { it > 0 } ?: continue
             // Every same-named candidate is checked, not just the first: the one
             // Apple ranks highest is often the wrong one of two.
@@ -203,14 +209,29 @@ object AppleArtistArtRepository {
             }
             // The link carries the artist's slug; the bare id answers with
             // a redirect to it, one more round trip for the same page.
-            page = r.optString("artistLinkUrl").substringBefore('?').takeIf { it.isNotBlank() }
+            pages += r.optString("artistLinkUrl").substringBefore('?').takeIf { it.isNotBlank() }
                 ?: "https://music.apple.com/us/artist/$id"
-            break
+            if (pages.size >= 3) break
         }
-        if (page == null) return Entry(null)
+        if (pages.isEmpty()) return Entry(null)
 
-        val html = get(page) ?: return null
-        return Entry(parse(html))
+        // Beberapa artis Apple bisa sama-sama lolos untuk satu halaman ("Noel
+        // Gallagher" dan "Noel Gallagher's High Flying Birds"). Yang punya klip
+        // video menang; bila tidak ada, yang pertama punya art (nama terdekat).
+        var best: AppleArtistArt? = null
+        var failed = false
+        for (page in pages) {
+            val html = get(page)
+            if (html == null) {
+                failed = true
+                continue
+            }
+            val art = parse(html) ?: continue
+            if (art.videoUrl != null) return Entry(art)
+            if (best == null) best = art
+        }
+        if (best == null && failed) return null
+        return Entry(best)
     }
 
     private fun parse(html: String): AppleArtistArt? {

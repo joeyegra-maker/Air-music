@@ -281,7 +281,7 @@ object SpotifyCanvas {
         val wanted = splitArtists(wantArtist)
         val credited = gotArtists.map { it.normalizeForMatch() }.filter { it.isNotBlank() }
         if (wanted.isEmpty() || credited.isEmpty()) return false
-        return wanted.all { want -> credited.any { it == want } }
+        return wanted.all { want -> credited.any { artistNameMatches(want, it) } }
     }
 
     // ---- Pathfinder: the `canvas` GraphQL query ------------------------

@@ -257,9 +257,29 @@ class QueueWindow(
 
         val firstNew = canonicalCount
         canonicalCount = newCanonicalSize
-        logicalOrder += freshOrder(firstNew, activeCycleId)
+        if (shuffled && currentIndex != null) {
+            // Keep history, current track, and immediate next track intact so
+            // preloaded playback isn't disrupted, and interleave newly loaded
+            // continuation tracks into the remaining unplayed tail.
+            val keepCount = (logicalCursor + 2).coerceIn(0, logicalOrder.size)
+            val prefix = logicalOrder.copyOfRange(0, keepCount)
+            val tail = (logicalOrder.drop(keepCount) + (firstNew until canonicalCount))
+                .shuffled(Random(seedForExtension(activeCycleId, firstNew)))
+                .toIntArray()
+            logicalOrder = prefix + tail
+        } else {
+            logicalOrder += freshOrder(firstNew, activeCycleId)
+        }
         plannedCycles.entries.forEach { planned ->
-            planned.setValue(planned.value + freshOrder(firstNew, planned.key))
+            if (shuffled) {
+                planned.setValue(
+                    (planned.value.toList() + (firstNew until canonicalCount))
+                        .shuffled(Random(seedForExtension(planned.key, firstNew)))
+                        .toIntArray(),
+                )
+            } else {
+                planned.setValue(planned.value + freshOrder(firstNew, planned.key))
+            }
         }
         rebuildInverse()
         return this

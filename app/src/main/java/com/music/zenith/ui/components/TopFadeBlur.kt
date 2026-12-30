@@ -4,7 +4,6 @@ import androidx.compose.animation.core.EaseInOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -15,15 +14,11 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.music.zenith.data.settings.AppSettings
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
-import dev.chrisbanes.haze.materials.HazeMaterials
 
 /**
  * How far below the top bar's controls the blur runs out — enough that it
@@ -107,38 +102,5 @@ fun TopFadeBlur(
                     endIntensity = 0f,
                 )
             },
-    )
-}
-
-/**
- * The uniform glass used by ordinary top bars.
- *
- * Unlike [TopFadeBlur], this occupies only the status-bar inset and the 52dp
- * bar itself. Its material is deliberately identical to [FloatingBottomBar]'s
- * non-liquid-glass surface: the same regular Haze material, the same surface
- * colour and the same reduced-resolution sampling supplied by
- * [optimizedHazeEffect]. [FrostedTopBar] draws the hairline at its lower edge.
- *
- * Replay and artwork detail pages draw neither component and let their own
- * full-bleed background show through unchanged.
- */
-@OptIn(ExperimentalHazeMaterialsApi::class)
-@Composable
-fun TopBarBlur(
-    hazeState: HazeState,
-    modifier: Modifier = Modifier,
-) {
-    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    // FrostedTopBar supplies the solid surface when dynamic blur is reduced.
-    if (reduceDynamicBlur) return
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(topBarHeight())
-            .optimizedHazeEffect(
-                state = hazeState,
-                style = HazeMaterials.regular(MaterialTheme.colorScheme.surface),
-            ),
     )
 }

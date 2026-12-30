@@ -49,6 +49,7 @@ import com.music.zenith.ui.components.backdrop.backdrops.rememberBackdrop
 import com.music.zenith.ui.components.backdrop.drawBackdrop
 import com.music.zenith.ui.components.backdrop.effects.blur
 import com.music.zenith.ui.components.backdrop.effects.lens
+import com.music.zenith.ui.components.backdrop.GlassRim
 import com.music.zenith.ui.components.backdrop.highlight.Highlight
 import com.music.zenith.ui.components.backdrop.shadow.InnerShadow
 import com.music.zenith.ui.components.backdrop.shadow.Shadow
@@ -210,6 +211,7 @@ fun IosSwitch(
                                 chromaticAberration = true,
                             )
                         },
+                        rim = { GlassRim.Indicator.scaled(anim.pressProgress) },
                         highlight = {
                             val p = anim.pressProgress
                             Highlight.Ambient.copy(

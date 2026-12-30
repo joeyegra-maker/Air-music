@@ -13,7 +13,7 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
-import androidx.media3.datasource.cache.NoOpCacheEvictor
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.music.zenith.data.Http
@@ -23,7 +23,12 @@ import com.music.zenith.playback.ChunkedDataSource
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,25 +38,28 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Short-lived disk store for the Replay's backsound clips.
+ * Disk store for the Replay's backsound clips.
  *
- * A clip used to be resolved and streamed live at the moment its turn came, so
- * whether the music was there depended on how fast that one fetch happened to
- * be: sometimes it started with the story, sometimes late, sometimes never.
- * Here each track is resolved and stored in full ahead of its turn, then played
- * from disk. Nothing in it is meant to last: a clip is removed as soon as the
- * Replay moves on to the next song, and whatever is left goes when the Replay
- * closes (or, after a crash, the next time the store is opened).
+ * Tracks are fetched at a low bitrate as soon as the Replay page asks for them
+ * and are kept between visits, so a later story plays straight from disk without
+ * resolving anything. The least recently played go once the store is full.
  */
 object ReplayClipCache {
 
-    private const val DIR_NAME = "replay_backsound"
+    private const val DIR_NAME = "replay_audio"
 
-    /** A track bigger than this is streamed as before rather than stored. */
+    private const val MAX_STORE_BYTES = 60L * 1024 * 1024
+
+    /** A track bigger than this is streamed rather than stored. */
     private const val MAX_CLIP_BYTES = 24L * 1024 * 1024
 
     /** Upper bound per range; [ChunkedDataSource] narrows it further per client. */
     private const val CHUNK_BYTES = 1L * 1024 * 1024
+
+    private const val MAX_KBPS = 64
+
+    /** Stands in for the stream URL of a stored track; it is never requested. */
+    private const val STORED_URI = "https://replay.invalid/"
 
     /**
      * How long a clip is waited for while it is being stored. Past this it
@@ -60,24 +68,30 @@ object ReplayClipCache {
      */
     const val STORE_GRACE_MS = 4_000L
 
-    /** Storing runs here, apart from the caller, so a stalled read can never hold the caller up. */
+    /** Storing runs here, apart from the caller, so it carries on if the page is left. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** One track being stored. */
+    private class Copy {
+        val url = CompletableDeferred<String?>()
+        val progress = MutableStateFlow(0f)
+        lateinit var done: Deferred<Boolean>
+    }
+
     /** Copies in progress, by videoId. */
-    private val storing = ConcurrentHashMap<String, Deferred<Boolean>>()
+    private val storing = ConcurrentHashMap<String, Copy>()
 
     private val lock = Any()
     private var cache: SimpleCache? = null
-    private var session = 0
 
     private fun open(context: Context): SimpleCache = synchronized(lock) {
         cache ?: run {
             val app = context.applicationContext
-            val dir = File(app.cacheDir, DIR_NAME)
-            val database = StandaloneDatabaseProvider(app)
-            // Whatever an earlier run left behind (killed mid-Replay) is dropped.
-            runCatching { SimpleCache.delete(dir, database) }
-            SimpleCache(dir, NoOpCacheEvictor(), database).also { cache = it }
+            SimpleCache(
+                File(app.noBackupFilesDir, DIR_NAME),
+                LeastRecentlyUsedCacheEvictor(MAX_STORE_BYTES),
+                StandaloneDatabaseProvider(app),
+            ).also { cache = it }
         }
     }
 
@@ -85,8 +99,7 @@ object ReplayClipCache {
      * The same fetch the app's own player makes: bounded ranges, because
      * googlevideo paces an open-ended read down to playback speed, and the
      * headers of whichever client minted the URL, because a stream is refused
-     * without them. A bare OkHttp read had neither, which is what left the
-     * Replay silent.
+     * without them.
      */
     private fun upstream(context: Context): DataSource.Factory =
         ResolvingDataSource.Factory(
@@ -104,32 +117,9 @@ object ReplayClipCache {
             }
         }
 
-    /** Marks a new Replay as the owner of the store. */
-    fun openSession(): Int = synchronized(lock) { ++session }
-
     /**
-     * Empties the store when the Replay that owns it closes. If a newer Replay
-     * has opened in the meantime it is left alone, and that one clears up.
-     * Disk work: call off the main thread.
-     */
-    fun closeSession(id: Int) {
-        val current = synchronized(lock) { if (id == session) cache else null } ?: return
-        storing.values.toList().forEach { it.cancel() }
-        storing.clear()
-        current.keys.toList().forEach { runCatching { current.removeResource(it) } }
-    }
-
-    /** Removes one song's stored copy. Disk work: call off the main thread. */
-    fun evict(song: Song) {
-        if (!song.localUri.isNullOrBlank() || song.videoId.isBlank()) return
-        storing.remove(song.videoId)?.cancel()
-        val current = synchronized(lock) { cache } ?: return
-        runCatching { current.removeResource(song.videoId) }
-    }
-
-    /**
-     * Reads what [prepare] stored. Never writes: a track that could not be
-     * stored just streams, as it always did, and local files pass straight through.
+     * Reads what was stored. Never writes: a track that could not be stored just
+     * streams, and local files pass straight through.
      */
     fun playbackFactory(context: Context): DataSource.Factory =
         CacheDataSource.Factory()
@@ -139,10 +129,42 @@ object ReplayClipCache {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /**
-     * Gets [song] ready to play: resolves it and stores it on disk, keyed by
-     * its videoId. Returns the URI to hand to the player, or null when the track
-     * cannot be played at all. If storing fails the URL is still returned, so
-     * the clip falls back to streaming instead of being skipped.
+     * Stores every one of [songs] that is not on disk yet, one at a time.
+     * [onProgress] gets 0..1 while there is something to fetch, then null.
+     */
+    suspend fun downloadAll(context: Context, songs: List<Song>, onProgress: (Float?) -> Unit) {
+        val app = context.applicationContext
+        val missing = withContext(Dispatchers.IO) {
+            val store = open(app)
+            songs.filter {
+                it.localUri.isNullOrBlank() && it.videoId.isNotBlank() && !isStored(store, it.videoId)
+            }
+        }
+        if (missing.isEmpty()) return onProgress(null)
+        try {
+            onProgress(0f)
+            // A period flicked past is not worth a download.
+            delay(500L)
+            missing.forEachIndexed { index, song ->
+                val copy = copyOf(app, song.videoId)
+                coroutineScope {
+                    val watch = launch {
+                        copy.progress.collect { onProgress((index + it) / missing.size) }
+                    }
+                    // Never keeps the story locked behind a stalled download.
+                    withTimeoutOrNull(60_000L) { copy.done.await() }
+                    watch.cancel()
+                }
+            }
+        } finally {
+            onProgress(null)
+        }
+    }
+
+    /**
+     * Gets [song] ready to play. Returns the URI to hand to the player, or null
+     * when the track cannot be played at all. A stored track answers at once,
+     * with no network.
      */
     suspend fun prepare(
         context: Context,
@@ -151,33 +173,45 @@ object ReplayClipCache {
     ): String? = withContext(Dispatchers.IO) {
         song.localUri?.takeIf { it.isNotBlank() }?.let { return@withContext it }
         val videoId = song.videoId.takeIf { it.isNotBlank() } ?: return@withContext null
-        val url = try {
-            StreamResolver.resolve(videoId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return@withContext null
-        }
-        try {
-            val store = open(context)
-            if (!isStored(store, videoId)) {
-                val copy = storing.getOrPut(videoId) {
-                    scope.async {
-                        val ok = download(context, store, videoId, url) { isActive }
-                        if (!ok) runCatching { store.removeResource(videoId) }
-                        ok
-                    }.also { job -> job.invokeOnCompletion { storing.remove(videoId, job) } }
-                }
-                // Waited for only a moment: a clip not stored by then streams
-                // while the copy carries on.
-                withTimeoutOrNull(storeGraceMs) { copy.join() }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w("Zenith", "Replay backsound: could not store $videoId: ${e.message}")
-        }
+        val app = context.applicationContext
+        if (isStored(open(app), videoId)) return@withContext STORED_URI + videoId
+        val copy = copyOf(app, videoId)
+        val url = copy.url.await() ?: return@withContext null
+        withTimeoutOrNull(storeGraceMs) { copy.done.join() }
         url
+    }
+
+    /** The copy of [videoId] under way, starting one if there is none. */
+    private fun copyOf(app: Context, videoId: String): Copy = synchronized(storing) {
+        storing[videoId] ?: Copy().also { copy ->
+            storing[videoId] = copy
+            copy.done = scope.async {
+                try {
+                    val store = open(app)
+                    // Stored since the caller last looked: use it, fetch nothing.
+                    if (isStored(store, videoId)) {
+                        copy.progress.value = 1f
+                        copy.url.complete(STORED_URI + videoId)
+                        return@async true
+                    }
+                    val url = StreamResolver.resolveForDownload(videoId, MAX_KBPS).url
+                    // A leftover part may be another rendition: never splice them.
+                    runCatching { store.removeResource(videoId) }
+                    copy.url.complete(url)
+                    val ok = download(app, store, videoId, url, copy.progress) { isActive }
+                    if (!ok) runCatching { store.removeResource(videoId) }
+                    ok
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("Zenith", "Replay backsound: could not store $videoId: ${e.message}")
+                    false
+                } finally {
+                    copy.url.complete(null)
+                    synchronized(storing) { storing.remove(videoId) }
+                }
+            }
+        }
     }
 
     private fun isStored(store: SimpleCache, key: String): Boolean = runCatching {
@@ -190,6 +224,7 @@ object ReplayClipCache {
         store: SimpleCache,
         key: String,
         url: String,
+        progress: MutableStateFlow<Float>,
         active: () -> Boolean,
     ): Boolean {
         val source = CacheDataSource.Factory()
@@ -203,7 +238,10 @@ object ReplayClipCache {
             source,
             spec,
             null,
-            CacheWriter.ProgressListener { _, bytesCached, _ ->
+            CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
+                if (requestLength > 0L) {
+                    progress.value = (bytesCached.toFloat() / requestLength).coerceIn(0f, 1f)
+                }
                 if (bytesCached > MAX_CLIP_BYTES || !active()) {
                     aborted = true
                     writer.cancel()

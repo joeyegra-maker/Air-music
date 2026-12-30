@@ -61,7 +61,7 @@ data class CanvasArtwork(
         val ourArtists = splitArtists(artist.orEmpty())
         val artistOk = artist == null || wantArtist.isBlank() ||
             (titleArtists.isNotEmpty() && ourArtists.isNotEmpty() &&
-                titleArtists.all { want -> ourArtists.any { it == want } })
+                titleArtists.all { want -> ourArtists.any { artistNameMatches(want, it) } })
 
         val albumOk = album.isNullOrBlank() || wantAlbum.isNullOrBlank() ||
             album.normalizeForMatch() == wantAlbum.normalizeForMatch()
@@ -92,6 +92,15 @@ fun splitArtists(raw: String): List<String> =
     raw.split(ARTIST_SEPARATORS)
         .map { it.normalizeForMatch() }
         .filter { it.isNotBlank() }
+
+/**
+ * Whether the artist [have] is the artist [want], or [want] followed by more
+ * words: YouTube Music bills "Noel Gallagher" where Apple says "Noel
+ * Gallagher's High Flying Birds". Both are already normalized, and a short
+ * name never counts as the start of a longer one.
+ */
+fun artistNameMatches(want: String, have: String): Boolean =
+    have == want || (want.length >= 6 && have.startsWith("$want "))
 
 private val ARTIST_SEPARATORS = Regex(
     "(?:\\s*,\\s*|\\s*&\\s*|\\s+×\\s+|\\s+x\\s+|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bfeaturing\\b|\\bwith\\b)",

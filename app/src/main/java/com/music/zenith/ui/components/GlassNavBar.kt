@@ -65,11 +65,9 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
 import com.music.zenith.data.model.artworkAt
-import com.music.zenith.playback.MusicOnlyPlayback
 import com.music.zenith.ui.components.floatingtabbar.FloatingTabBar
 import com.music.zenith.ui.components.floatingtabbar.FloatingTabBarDefaults
 import com.music.zenith.ui.components.floatingtabbar.FloatingTabBarScrollConnection
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.draw.drawWithContent
@@ -98,9 +96,8 @@ import androidx.compose.foundation.layout.fillMaxSize
  * [scrollConnection], which the page's scroll has to be dispatched into for any
  * of this to move; see MainActivity's `nestedScroll`.
  *
- * Every surface here samples the app backdrop through [Modifier.liquidGlass], so
- * this is only ever used where that is supported and switched on — off either,
- * MainActivity draws [MiniPlayer] and [FloatingBottomBar] instead.
+ * Every surface here samples the app backdrop through [Modifier.liquidGlass];
+ * with glass off or unsupported only the material differs.
  *
  * [song] null means nothing is playing, and the accessory is simply absent: the
  * bar is then the tab pill and Search alone, and the collapse still works.
@@ -138,11 +135,24 @@ fun GlassNavBar(
     // lambda, which the tab bar sees as a changed argument and recomposes on.
     val pillShape = remember { RoundedCornerShape(percent = 50) }
     val bar = GlassBarMetrics.layout
+    // Popup di atas player (modul sharedUi) memakai tint nav bar versi gelap.
+    val playerTint = navGlassTint(dark = true)
+    val publishTint = glass && isGlassSupported()
+    // Dibagi nilai bawaan supaya tampilan awal popup player tidak berubah.
+    val defaultBlurScale = com.music.zenith.data.settings.GlassClarity(
+        com.music.zenith.data.settings.AppSettings.POPUP_CLARITY_DEFAULT,
+    ).blurScale
+    val playerBlur =
+        popupGlassCustom(dark = true).blur * popupGlassClarity(dark = true).blurScale / defaultBlurScale
+    androidx.compose.runtime.SideEffect {
+        navBarGlassTintDark = if (publishTint) playerTint else null
+        popupBlurScale = if (publishTint) playerBlur else 1f
+    }
     val contentColor = glassContentColor()
 // Tema gelap: aksen dicerahkan supaya tetap terbaca di atas glass yang memantulkan
 // cover cerah. Tema terang tidak berubah.
 val isDarkGlass = glass && contentColor == Color.White
-val selectedColor = if (isDarkGlass) {
+val selectedColor = PageChromeAccent.active ?: if (isDarkGlass) {
     lerp(MaterialTheme.colorScheme.primary, Color.White, 0.06f)
 } else {
     MaterialTheme.colorScheme.primary
@@ -253,11 +263,11 @@ val haptics = rememberHaptics()
             // Tema gelap: indikator digelapkan seperti Apple Music, bukan diangkat
             // putih, supaya ikon dan teks aktif yang cerah menonjol darinya.
             indicatorColor = if (!glass) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                (PageChromeAccent.active ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.14f)
             } else if (isDarkGlass) {
-                Color.Black.copy(alpha = 0.30f)
+                Color.Black.copy(alpha = 0.42f)
             } else {
-                glassIndicatorColor()
+                Color.Black.copy(alpha = 0.08f)
             },
             selectedContentColor = selectedColor,
         ),
@@ -528,12 +538,14 @@ private fun GlassNowPlaying(
             TrackTextSwitch(song, Modifier.weight(1f)) { shown ->
                 Column {
                     val secondary = contentColor.copy(alpha = 0.7f)
-                    ExplicitSongTitle(
+                    com.music.zenith.ui.components.ExplicitSongTitle(
                         song = shown,
                         style = titleStyle,
-                        color = contentColor,
+                        color = PageChromeAccent.active ?: contentColor,
                         badgeColor = secondary,
                         fadeOverflow = true,
+                        badgeFirst = true,
+                        badgeScale = 0.8f,
                     )
                     FadingLine(
                         text = shown.artist,
@@ -553,7 +565,7 @@ private fun GlassNowPlaying(
             } else {
                 MiniPlayerPlayPauseButton(
                     isPlaying = isPlaying,
-                    tint = contentColor,
+                    tint = PageChromeAccent.active ?: contentColor,
                     slot = glyphSlot,
                     glyphSize = glyphSize,
                     onClick = {
@@ -584,7 +596,8 @@ private fun GlassNowPlaying(
                     // Glyph centres 44dp apart, as Apple's are.
                     Spacer(Modifier.width(4.dp))
                     MiniPlayerNextButton(
-                        tint = contentColor.copy(alpha = if (controlsLocked) 0.3f else 1f),
+                        tint = (PageChromeAccent.active ?: contentColor)
+                            .copy(alpha = if (controlsLocked) 0.3f else 1f),
                         enabled = !controlsLocked,
                         slot = glyphSlot,
                         onClick = {
@@ -748,6 +761,7 @@ private fun PillTinted(
 ) {
     val geometry = LocalTabPillGeometry.current
     val mask = LocalTabPillMask.current
+    val coverage = com.music.zenith.ui.components.floatingtabbar.LocalTabPillCoverage.current
     val hasPill by remember(geometry) { derivedStateOf { !geometry().isUnspecified } }
     if (!hasPill) {
         content(if (isSelected) selected else unselected)
@@ -765,6 +779,13 @@ private fun PillTinted(
                     compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                 }
                 .drawWithContent {
+                    // Pil diam di tab ini: warnai penuh tanpa hitung koordinat. Ikon yang
+                    // baru kembali dari bar inline (shared element) koordinatnya belum
+                    // mengendap, dan tidak digambar ulang sesudahnya, jadi tinggal putih.
+                    if (coverage() >= 0.99f) {
+                        drawContent()
+                        return@drawWithContent
+                    }
                     // Mask mengikuti bentuk pil asli (rounded rect, ikut stretch/squash/lift),
                     // dikonversi ke koordinat kotak ini tiap frame.
                     val rowCoords = mask?.rowCoordinates

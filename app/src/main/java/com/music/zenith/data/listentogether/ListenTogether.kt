@@ -403,31 +403,13 @@ object ListenTogether {
     private var activePartyServerBase: String? = null
     fun activePartyServerBase(): String? = activePartyServerBase
 
-    /** Whether idle operations are currently falling back to the default server. */
-    val isUsingDefaultFallback: Boolean
-        get() {
-            val configured = _customServer.value
-            return configured.isNotBlank() &&
-                effectiveIdleServerBase() == defaultServer &&
-                configured != defaultServer
-        }
-
     /** Whether a party can be reached at all — a built-in or a custom address. */
     val hasServer: Boolean get() = effectiveIdleServerBase().isNotBlank()
 
     enum class Health { UNKNOWN, CHECKING, ONLINE, OFFLINE }
 
-    data class ServerStatus(
-        val health: Health = Health.UNKNOWN,
-        val latencyMs: Long = 0,
-        val isFallback: Boolean = false,
-    )
-
     private val _serverConnectionState = MutableStateFlow<ServerConnectionState>(ServerConnectionState.Checking)
     val serverConnectionState: StateFlow<ServerConnectionState> = _serverConnectionState.asStateFlow()
-
-    private val _serverStatus = MutableStateFlow(ServerStatus())
-    val serverStatus: StateFlow<ServerStatus> = _serverStatus.asStateFlow()
 
     fun isEligibleForFallback(error: Throwable): Boolean = when (error) {
         is java.net.UnknownHostException,
@@ -555,7 +537,6 @@ object ListenTogether {
             resolutionMutex.withLock {
                 if (targetGeneration == null || targetGeneration == resolutionGeneration) {
                     _serverConnectionState.value = ServerConnectionState.Checking
-                    _serverStatus.value = ServerStatus(Health.CHECKING)
                 }
             }
         }
@@ -572,11 +553,6 @@ object ListenTogether {
             if (targetGeneration == null || targetGeneration == resolutionGeneration) {
                 _effectiveIdleServer.value = effectiveServer
                 _serverConnectionState.value = state
-                _serverStatus.value = ServerStatus(
-                    health = state.health,
-                    latencyMs = state.latencyMs ?: 0L,
-                    isFallback = state.isFallback,
-                )
             }
         }
         return state
@@ -698,7 +674,6 @@ object ListenTogether {
                         }
                         override fun onLost(network: Network) {
                             _serverConnectionState.value = ServerConnectionState.Offline
-                            _serverStatus.value = ServerStatus(Health.OFFLINE)
                         }
                         // onCapabilitiesChanged is deliberately not handled: it fires on
                         // every signal-strength change, and each one used to cost a
@@ -1090,12 +1065,6 @@ object ListenTogether {
         put("tracks", json.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(PartyTrack.serializer()), tracks))
         put("playNext", playNext)
     }
-
-    fun queueRemove(videoId: String) = control("queueRemove") {
-        put("videoId", videoId)
-    }
-
-    fun queueClear() = control("queueClear") {}
 
     fun queueMove(fromIndex: Int, toIndex: Int, videoId: String? = null) = control("queueMove") {
         put("fromIndex", fromIndex)

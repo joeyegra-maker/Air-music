@@ -114,7 +114,81 @@ object AppleMusicCanvas {
      * Simpler than the song path: albums carry `editorialVideo` inline on the
      * search result, so there is no second lookup to resolve an id first.
      */
-    fun searchAlbum(album: String, artist: String): CanvasArtwork? {
+    fun searchAlbum(album: String, artist: String): CanvasArtwork? =
+        searchAlbumCatalog(album, artist) ?: albumFromPage(album, artist)
+
+    /**
+     * Motion artwork read off the album's own music.apple.com page, the way the
+     * artist header is read. It needs no bearer token, so it still answers
+     * when the catalog API cannot be reached or does not list the clip.
+     */
+    private fun albumFromPage(album: String, artist: String): CanvasArtwork? = runCatching {
+        val search = canvasGet(
+            "https://itunes.apple.com/search?term=" +
+                java.net.URLEncoder.encode("$artist $album", "UTF-8") + "&entity=album&limit=10",
+            mapOf("User-Agent" to CANVAS_UA),
+        ) ?: return@runCatching null
+        val results = json.parseToJsonElement(search).jsonObject["results"]?.jsonArray
+            ?: return@runCatching null
+        val wantAlbum = album.normalizeForMatch()
+        val wanted = splitArtists(artist)
+        if (wantAlbum.isBlank() || wanted.isEmpty()) return@runCatching null
+        for (result in results) {
+            val record = result as? JsonObject ?: continue
+            val name = record["collectionName"]?.jsonPrimitive?.contentOrNull ?: continue
+            val by = record["artistName"]?.jsonPrimitive?.contentOrNull ?: continue
+            if (name.normalizeForMatch() != wantAlbum || isCompilation(name)) continue
+            val credited = splitArtists(by)
+            if (!wanted.all { want -> credited.any { artistNameMatches(want, it) } }) continue
+            val link = record["collectionViewUrl"]?.jsonPrimitive?.contentOrNull
+                ?.substringBefore('?') ?: continue
+            val html = canvasGet(link, mapOf("User-Agent" to CANVAS_UA)) ?: continue
+            val video = findMotion(pageData(html)) ?: continue
+            val (primary, alternate) = motionUrls(video) ?: continue
+            Log.d(TAG, "motion artwork read off the page of album '$name'")
+            return@runCatching CanvasArtwork(
+                source = CanvasSource.APPLE,
+                url = primary,
+                fallbackUrl = alternate,
+                title = name,
+                artist = by,
+                album = name,
+                portraitUrl = tallUrl(video),
+            )
+        }
+        null
+    }.getOrNull()
+
+    private fun pageData(html: String): kotlinx.serialization.json.JsonElement? {
+        val marker = html.indexOf("id=\"serialized-server-data\"")
+        if (marker < 0) return null
+        val start = html.indexOf('>', marker) + 1
+        val end = html.indexOf("</script>", start)
+        if (start <= 0 || end < 0) return null
+        return runCatching { json.parseToJsonElement(html.substring(start, end)) }.getOrNull()
+    }
+
+    private val MOTION_KEYS = listOf(
+        "motionDetailSquare", "motionSquareVideo1x1", "motionDetailRaw",
+        "motionDetailTall", "motionTallVideo3x4",
+    )
+
+    /** The first object anywhere in [node] that carries one of Apple's motion renditions. */
+    private fun findMotion(node: kotlinx.serialization.json.JsonElement?): JsonObject? {
+        when (node) {
+            is JsonObject -> {
+                if (MOTION_KEYS.any { node[it] is JsonObject }) return node
+                for (child in node.values) findMotion(child)?.let { return it }
+            }
+            is kotlinx.serialization.json.JsonArray -> {
+                for (child in node) findMotion(child)?.let { return it }
+            }
+            else -> Unit
+        }
+        return null
+    }
+
+    private fun searchAlbumCatalog(album: String, artist: String): CanvasArtwork? {
         val bearer = token() ?: return null
         val term = if (album.contains(artist, ignoreCase = true)) album else "$artist $album"
 
@@ -239,7 +313,7 @@ object AppleMusicCanvas {
         val wanted = splitArtists(artist)
         val credited = splitArtists(hitArtist)
         if (wanted.isEmpty() || credited.isEmpty()) return null
-        if (!wanted.all { want -> credited.any { it == want } }) return null
+        if (!wanted.all { want -> credited.any { artistNameMatches(want, it) } }) return null
 
         var score = 10
 

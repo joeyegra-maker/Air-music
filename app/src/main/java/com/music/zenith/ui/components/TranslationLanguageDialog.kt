@@ -80,6 +80,7 @@ fun TranslationLanguageDialog(
     val selected by AppSettings.translationLanguage.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(ALERT_CORNER)
     val motion = rememberMacOSPopupState(onClosed = onDismiss)
+    val jelly = rememberJellyMenuTouch()
     val appLocale = AppCompatDelegate.getApplicationLocales().get(0) ?: Locale.getDefault()
     var query by remember { mutableStateOf("") }
 
@@ -118,6 +119,9 @@ fun TranslationLanguageDialog(
             modifier = Modifier
                 .width(ALERT_WIDTH)
                 .macOSPopupMotion(motion)
+                .jellyPopIn(animateIn = false)
+                .iosMenuJelly(jelly, 0.5f, 0.5f)
+                .iosMenuTouchHost(jelly, Color.Transparent, swallowDrag = false)
                 .clip(shape)
                 .alertSurface(hazeState, frosted = true, shape = shape)
                 .clickable(

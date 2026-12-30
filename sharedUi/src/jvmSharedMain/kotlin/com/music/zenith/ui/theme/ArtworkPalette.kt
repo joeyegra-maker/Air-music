@@ -572,5 +572,48 @@ private fun Color.orHueOf(dominant: Color): Color {
     return Color(ColorUtils.HSLToColor(floatArrayOf(hue[0], hue[1], own[2])))
 }
 
+/**
+ * An accent a server picked (Apple Music's key colour, or the one set on the
+ * web), made to hold up on a page of the current theme.
+ *
+ * Those colours are chosen for dark pages: pale and bright. On a light page the
+ * same mint or lilac sits on a pale wash and nearly vanishes, back arrow, Play
+ * and tabs included. A dark page keeps the colour as supplied. A light page
+ * takes it down in lightness, hue kept, until it holds [MIN_ACCENT_CONTRAST]
+ * against [page], the same direction the palette's own accent takes in light
+ * mode, but measured against the wash actually behind the controls.
+ */
+fun Color.legibleOn(page: Color, dark: Boolean): Color {
+    if (dark) return this
+    val back = ColorUtils.calculateLuminance(page.copy(alpha = 1f).toArgb())
+    fun contrast(c: Color): Double {
+        val l = ColorUtils.calculateLuminance(c.toArgb())
+        return (maxOf(l, back) + 0.05) / (minOf(l, back) + 0.05)
+    }
+    if (contrast(this) >= MIN_ACCENT_CONTRAST) return this
+    // White or grey has no hue to keep: darkening it only as far as it reads
+    // leaves a washed-out grey, so it goes all the way to black.
+    val chroma = maxOf(red, green, blue) - minOf(red, green, blue)
+    if (chroma < 0.12f) return Color.Black
+    val hsl = FloatArray(3).also { ColorUtils.colorToHSL(toArgb(), it) }
+    // A pale accent is often weakly saturated; darkened as it is, it would turn
+    // muddy grey instead of a deeper shade of itself.
+    hsl[1] = adaptedArtworkSaturation(hsl[1], minimum = 0.55f, maximum = 1f)
+    var lightness = hsl[2]
+    var out = this
+    while (lightness > MIN_ACCENT_LIGHTNESS) {
+        lightness -= 0.02f
+        out = Color(ColorUtils.HSLToColor(floatArrayOf(hsl[0], hsl[1], lightness)))
+        if (contrast(out) >= MIN_ACCENT_CONTRAST) break
+    }
+    return out
+}
+
+/** The contrast ratio WCAG asks of icons and controls against what is behind them. */
+private const val MIN_ACCENT_CONTRAST = 3.0
+
+/** However dark the page is, an accent is not taken below this; it stops being a colour. */
+private const val MIN_ACCENT_LIGHTNESS = 0.18f
+
 /** Perceived brightness, used only to tell a dark theme from a light one. */
 private fun Color.luminance(): Float = ColorUtils.calculateLuminance(toArgb()).toFloat()

@@ -1290,17 +1290,25 @@ object AudioCache {
     fun playbackFactory(upstream: DataSource.Factory): DataSource.Factory = DataSource.Factory {
         val cacheDs = cacheFactory(upstream).createDataSource()
         val upstreamDs = upstream.createDataSource()
+        // A live radio station is one endless response: no cache entry, and no
+        // chunked Range reads, which would restart the stream at every chunk.
+        val liveDs = androidx.media3.datasource.okhttp.OkHttpDataSource
+            .Factory(com.music.zenith.data.Http.client)
+            .createDataSource()
         object : DataSource {
             private var activeDs: DataSource = cacheDs
 
             override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
                 cacheDs.addTransferListener(transferListener)
                 upstreamDs.addTransferListener(transferListener)
+                liveDs.addTransferListener(transferListener)
             }
 
             override fun open(dataSpec: DataSpec): Long {
                 val scheme = dataSpec.uri.scheme
-                activeDs = if (scheme == "file" || scheme == "content") {
+                activeDs = if (dataSpec.uri.fragment == com.music.zenith.data.radio.RadioBrowser.LIVE_FRAGMENT) {
+                    liveDs
+                } else if (scheme == "file" || scheme == "content") {
                     upstreamDs
                 } else {
                     dropStrandedForeignEntry(dataSpec.uri)
@@ -2067,7 +2075,7 @@ object AudioCache {
         )
     }
 
-    fun requestAnalysisHead(uri: Uri, force: Boolean = false) {
+    fun requestAnalysisHead(uri: Uri, force: Boolean = false, refetch: Boolean = false) {
         // Each of these gates used to stop a head dead with nothing in the
         // log to show for it: an unwired cache or upstream looked from the
         // outside exactly like a network that refuses everything.
@@ -2085,6 +2093,9 @@ object AudioCache {
             val retryAt = analysisHeadRetryAt[videoId]
             if (retryAt != null && SystemClock.elapsedRealtime() < retryAt) return
         }
+        // Editor mix: salinan yang sudah pernah diambil bisa terbuang dari cache, jadi
+        // satu round lagi diizinkan selama tidak ada round yang sedang berjalan.
+        if (refetch && videoId !in analysisHeadsInFlight) analysisHeads.remove(videoId)
         // One round per track per session, and it is sized correctly up front
         // rather than grown into. See [analysisHeadSize] for why growing it was
         // the wrong shape.
@@ -2643,6 +2654,13 @@ internal fun cachedContainerOf(magic: ByteArray): Pair<String, String>? {
             magic[2] == 0xDF.toByte() && magic[3] == 0xA3.toByte() -> "webm" to "audio/webm"
         ascii(4, 8) == "ftyp" -> "m4a" to "audio/mp4"
         ascii(0, 4) == "fLaC" -> "flac" to "audio/flac"
+        ascii(0, 4) == "OggS" -> "ogg" to "audio/ogg"
+        ascii(0, 3) == "ID3" -> "mp3" to "audio/mpeg"
+        ascii(0, 4) == "RIFF" && ascii(8, 12) == "WAVE" -> "wav" to "audio/wav"
+        magic[0] == 0xFF.toByte() && (magic[1].toInt() and 0xF6) == 0xF0 -> "aac" to "audio/aac"
+        magic[0] == 0xFF.toByte() && (magic[1].toInt() and 0xE0) == 0xE0 &&
+            (magic[1].toInt() and 0x06) != 0 -> "mp3" to "audio/mpeg"
+        magic[0] == 0x0B.toByte() && magic[1] == 0x77.toByte() -> "ec3" to "audio/eac3"
         else -> null
     }
 }

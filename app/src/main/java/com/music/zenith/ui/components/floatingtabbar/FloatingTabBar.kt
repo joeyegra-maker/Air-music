@@ -124,7 +124,6 @@ import com.music.zenith.data.settings.AppSettings
 import com.music.zenith.ui.components.GlassSpring
 import com.music.zenith.ui.components.JellyPush
 import com.music.zenith.ui.components.LocalGlassExport
-import com.music.zenith.ui.components.PILL_INSET
 import com.music.zenith.ui.components.backdrop.backdrops.layerBackdrop
 import com.music.zenith.ui.components.backdrop.backdrops.rememberLayerBackdrop
 import com.music.zenith.ui.components.isGlassSupported
@@ -134,6 +133,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** Hoisted so the default is one stable lambda rather than a new one per call. */
@@ -340,6 +340,28 @@ fun FloatingTabBar(
     // Saat mengecil, bar ditarik sedikit ke atas seolah terseret halaman, lalu
     // mengendap ke bentuk inline dengan pegas. Dibaca di graphicsLayer saja.
     val pull = remember { androidx.compose.animation.core.Animatable(0f) }
+    // Swift animation: seluruh bar mengecil sebentar, tanpa tarikan karet.
+    val squeeze = remember { androidx.compose.animation.core.Animatable(1f) }
+    // Swift animation: mengecilnya mengikuti KECEPATAN scroll ke bawah (0..1), dihaluskan dengan
+    // pegas supaya berbalik arah tidak melompat. Pelan = hampir tidak mengecil, cepat = mengecil
+    // penuh; berhenti scroll = kembali ke ukuran normal.
+    val pullAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(scrollConnection) {
+        androidx.compose.runtime.snapshotFlow { scrollConnection.collapseProgress }.collectLatest { target ->
+            pullAnim.animateTo(
+                target,
+                androidx.compose.animation.core.spring(
+                    dampingRatio = 1f,
+                    stiffness = if (target > 0f) 900f else 380f,
+                ),
+            )
+            // Tidak ada event scroll baru: kecepatan dianggap nol, bar kembali ke ukuran normal.
+            if (target > 0f && !scrollConnection.isInline) {
+                delay(90L)
+                scrollConnection.consumeCollapse()
+            }
+        }
+    }
     val pullPx = with(LocalDensity.current) { 28.dp.toPx() }
     // Bentuk yang ditampilkan menyusul scrollConnection: mini player ditarik dulu,
     // baru saat dilepas bentuknya berganti dan memantul masuk ke pil tengah.
@@ -359,6 +381,37 @@ fun FloatingTabBar(
                 )
                 return@collect
             }
+            val swift = com.music.zenith.ui.player.SwiftAnimationState.barMotion
+            if (swift != null) {
+                pull.snapTo(0f)
+                // Sudah mengecil mengikuti scroll: lepas dari ukuran itu (tanpa menyusut dua kali),
+                // lalu bentuk berganti dan memantul kembali.
+                val pulled = pullAnim.value
+                if (pulled > 0.05f) {
+                    squeeze.snapTo(1f - (1f - swift.speedShrinkScale) * pulled)
+                    pullAnim.snapTo(0f)
+                }
+                shownInline = target
+                scrollConnection.consumeCollapse()
+                loopScope.launch {
+                    // Sudah mengecil karena kecepatan scroll: lanjut dari ukuran itu, tanpa lompat.
+                    squeeze.animateTo(
+                        if (pulled > 0.05f) squeeze.value else swift.squeezeScale,
+                        androidx.compose.animation.core.tween(if (pulled > 0.05f) 0 else swift.squeezeMillis),
+                    )
+                    squeeze.animateTo(
+                        1f,
+                        androidx.compose.animation.core.spring(
+                            dampingRatio = swift.dampingRatio,
+                            stiffness = swift.stiffness,
+                            visibilityThreshold = 0.001f,
+                        ),
+                    )
+                }
+                delay(swift.settleMillis)
+                return@collect
+            }
+            scrollConnection.consumeCollapse()
             // Mengecil: player penuh ditarik ke atas. Membesar: pil ditarik ke bawah.
             val amplitude = if (target) 1f else -0.7f
             pull.animateTo(
@@ -399,7 +452,16 @@ fun FloatingTabBar(
             }
         }
 
-    SharedTransitionLayout(modifier = modifier) {
+    SharedTransitionLayout(
+        modifier = modifier.graphicsLayer {
+            val pullScale = com.music.zenith.ui.player.SwiftAnimationState.barMotion
+                ?.let { 1f - (1f - it.speedShrinkScale) * pullAnim.value } ?: 1f
+            val barScale = squeeze.value * pullScale
+            scaleX = barScale
+            scaleY = barScale
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+        },
+    ) {
         AnimatedContent(
             targetState = shownInline,
             transitionSpec = {
@@ -407,9 +469,10 @@ fun FloatingTabBar(
                 // grows and shrinks with the pieces inside it.
                 (fadeIn() togetherWith fadeOut()).using(
                     androidx.compose.animation.SizeTransform(clip = false) { _, _ ->
+                        val swift = com.music.zenith.ui.player.SwiftAnimationState.barMotion
                         androidx.compose.animation.core.spring(
-                            dampingRatio = 0.62f,
-                            stiffness = 320f,
+                            dampingRatio = swift?.dampingRatio ?: 0.62f,
+                            stiffness = swift?.stiffness ?: 320f,
                             visibilityThreshold = IntSize(1, 1),
                         )
                     },
@@ -461,9 +524,10 @@ fun FloatingTabBar(
  * overshoots a little and settles, so the glass reads as liquid.
  */
 private val LiquidBounds = androidx.compose.animation.BoundsTransform { _, _ ->
+    val swift = com.music.zenith.ui.player.SwiftAnimationState.barMotion
     androidx.compose.animation.core.spring(
-        dampingRatio = 0.62f,
-        stiffness = 320f,
+        dampingRatio = swift?.dampingRatio ?: 0.62f,
+        stiffness = swift?.stiffness ?: 320f,
         visibilityThreshold = androidx.compose.ui.geometry.Rect(0.5f, 0.5f, 0.5f, 0.5f),
     )
 }
@@ -480,7 +544,9 @@ class FloatingTabBarScrollConnection(
     private val scrollThresholdPx: Float,
     private val inlineBehavior: FloatingTabBarInlineBehavior = FloatingTabBarInlineBehavior.OnScrollDown,
     private val expandOnlyAtTop: Boolean = false,
-    private val expandThresholdPx: Float = scrollThresholdPx
+    private val expandThresholdPx: Float = scrollThresholdPx,
+    /** Kecepatan scroll (px per ms) yang dihitung sebagai kecepatan penuh untuk mengecilkan bar. */
+    private val fullSpeedPxPerMs: Float = 3f
 ) : NestedScrollConnection {
     var isInline by mutableStateOf(initialIsInline)
         private set
@@ -494,14 +560,31 @@ class FloatingTabBarScrollConnection(
     /** Dibekukan sementara: scroll dari popup/dropdown di atas halaman tidak boleh melipat bar. */
     var frozen = false
 
+    /** 0..1: kecepatan scroll ke bawah yang sudah dihaluskan; menentukan seberapa kecil bar. Dibaca saat draw. */
+    var collapseProgress by androidx.compose.runtime.mutableFloatStateOf(0f)
+        private set
+
+    private var speedShrink = 0f
+    private var lastScrollMs = 0L
+
+    /** Dipanggil bar setelah perubahan bentuk ditangani, supaya progres mulai dari nol lagi. */
+    fun consumeCollapse() {
+        collapseProgress = 0f
+        speedShrink = 0f
+    }
+
     fun expand() {
         isInline = false
         accumulatedScroll = 0f
+        collapseProgress = 0f
+        speedShrink = 0f
     }
 
     fun inline() {
         isInline = true
         accumulatedScroll = 0f
+        collapseProgress = 0f
+        speedShrink = 0f
     }
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -521,12 +604,24 @@ class FloatingTabBarScrollConnection(
         // Accumulate scroll
         accumulatedScroll += scrollDelta
 
+        // Kecepatan scroll (px/ms) dihaluskan; hanya geseran ke bawah yang mengecilkan bar.
+        val now = SystemClock.uptimeMillis()
+        val dt = (now - lastScrollMs).coerceIn(4L, 64L)
+        lastScrollMs = now
+        if (scrollDelta < 0f) {
+            val speed = ((-scrollDelta / dt) / fullSpeedPxPerMs).coerceIn(0f, 1f)
+            speedShrink += (speed - speedShrink) * 0.35f
+        } else {
+            speedShrink = 0f
+        }
+
         when (inlineBehavior) {
             FloatingTabBarInlineBehavior.OnScrollDown -> {
                 // Check if we've scrolled enough to trigger state change
                 if (accumulatedScroll <= -scrollThresholdPx && !isInline) {
                     // Scrolling down enough - transition to inline mode
                     isInline = true
+                    collapseProgress = speedShrink
                     accumulatedScroll = 0f // Reset after state change
                 } else if (accumulatedScroll >= expandThresholdPx && isInline && !expandOnlyAtTop) {
                     // Scrolling up enough - transition to expanded mode
@@ -551,6 +646,10 @@ class FloatingTabBarScrollConnection(
             FloatingTabBarInlineBehavior.Never -> {
                 // Already handled above, but included for completeness
             }
+        }
+
+        if (inlineBehavior == FloatingTabBarInlineBehavior.OnScrollDown && !isInline) {
+            collapseProgress = if (accumulatedScroll < 0f) speedShrink else 0f
         }
 
         return Offset.Zero // Don't consume the scroll, let it pass through
@@ -588,13 +687,16 @@ fun rememberFloatingTabBarScrollConnection(
 ): FloatingTabBarScrollConnection = with(LocalDensity.current) {
     val scrollThresholdPx = scrollThreshold.toPx()
     val expandThresholdPx = expandThreshold.toPx()
-    remember(scrollThresholdPx, expandThresholdPx, inlineBehavior, initialIsInline, expandOnlyAtTop) {
+    // 1,2 dp/ms (~1200 dp/detik) = flick cepat; di atas itu bar sudah mengecil penuh.
+    val fullSpeedPxPerMs = 1.2.dp.toPx()
+    remember(scrollThresholdPx, expandThresholdPx, inlineBehavior, initialIsInline, expandOnlyAtTop, fullSpeedPxPerMs) {
         FloatingTabBarScrollConnection(
             initialIsInline,
             scrollThresholdPx,
             inlineBehavior,
             expandOnlyAtTop,
             expandThresholdPx,
+            fullSpeedPxPerMs,
         )
     }
 }
@@ -673,6 +775,21 @@ private fun SharedTransitionScope.InlineBar(
     // Tab menyingkir ke sisi awalnya, Search ke sisi akhirnya.
     val startSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
 
+    // Lingkaran Search hasil pecahan (mode Search tidak terpisah) muncul menyusul:
+    // pil tab masih lebar di awal transisi, jadi lingkaran yang langsung penuh
+    // menimpa ujung pil dan terlihat menyembul keluar. Ia dimunculkan setelah pil
+    // mengecil, tumbuh dari tengah. Hanya berlaku saat masuk ke bentuk inline.
+    val splitReveal by animatedVisibilityScope.transition.animateFloat(
+        transitionSpec = {
+            androidx.compose.animation.core.tween(
+                durationMillis = 300,
+                delayMillis = 150,
+                easing = FastOutSlowInEasing,
+            )
+        },
+        label = "splitSearchReveal",
+    ) { state -> if (state == EnterExitState.Visible) 1f else 0f }
+
     // With an accessory the row spans the full width ([tab][accessory][standalone],
     // iOS 26 Apple Music style); without one, the cluster is packed and centered.
     Row(
@@ -723,6 +840,7 @@ private fun SharedTransitionScope.InlineBar(
                 elevations = elevations,
                 animatedVisibilityScope = animatedVisibilityScope,
                 tabBarContentModifier = tabBarContentModifier,
+                sharedIconKey = if (scope.standaloneTab == null) SPLIT_SEARCH_ICON_KEY else null,
                 modifier = Modifier
                     .fillMaxHeight()
                     .aspectRatio(1f)
@@ -735,7 +853,32 @@ private fun SharedTransitionScope.InlineBar(
                     // above the accessory, as the matched Search circle is.
                     .then(
                         if (scope.standaloneTab == null) {
-                            Modifier.renderInSharedTransitionScopeOverlay(zIndexInOverlay = 1f)
+                            Modifier.renderInSharedTransitionScopeOverlay(
+                                zIndexInOverlay = 1f,
+                                // Saat bar ini keluar (menuju expanded) lingkaran ini tidak punya
+                                // kembaran, jadi di overlay ia tidak ikut memudar dan menggantung
+                                // sampai transisi selesai. Digambar di tempat agar fadeOut berlaku.
+                                renderInOverlay = {
+                                    isTransitionActive &&
+                                        animatedVisibilityScope.transition.targetState ==
+                                        androidx.compose.animation.EnterExitState.Visible
+                                },
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .then(
+                        if (scope.standaloneTab == null) {
+                            Modifier.graphicsLayer {
+                                val entering = animatedVisibilityScope.transition.targetState ==
+                                    EnterExitState.Visible
+                                val reveal = if (entering) splitReveal else 1f
+                                val s = 0.6f + 0.4f * reveal
+                                alpha = reveal
+                                scaleX = s
+                                scaleY = s
+                            }
                         } else {
                             Modifier
                         },
@@ -812,7 +955,8 @@ private fun SharedTransitionScope.InlineStandaloneTab(
     elevations: FloatingTabBarElevations,
     animatedVisibilityScope: AnimatedVisibilityScope,
     modifier: Modifier,
-    tabBarContentModifier: @Composable () -> Modifier
+    tabBarContentModifier: @Composable () -> Modifier,
+    sharedIconKey: Any? = null,
 ) {
     StandaloneTabBody(
         standaloneTab = standaloneTab,
@@ -822,9 +966,13 @@ private fun SharedTransitionScope.InlineStandaloneTab(
         elevation = elevations.inlineElevation,
         animatedVisibilityScope = animatedVisibilityScope,
         tabBarContentModifier = tabBarContentModifier,
+        sharedIconKey = sharedIconKey,
         modifier = modifier,
     )
 }
+
+/** Kunci shared element ikon Search: tab expanded <-> lingkaran inline (mode Search tidak terpisah). */
+private const val SPLIT_SEARCH_ICON_KEY = "standaloneTab-split-icon"
 
 /** Minimum time a tap keeps the lens lifted, so a quick tap still shows it rising. */
 private const val MIN_LIFT_HOLD_MS = 260L
@@ -851,11 +999,9 @@ private fun SharedTransitionScope.StandaloneTabBody(
     animatedVisibilityScope: AnimatedVisibilityScope,
     tabBarContentModifier: @Composable () -> Modifier,
     modifier: Modifier,
+    sharedIconKey: Any? = null,
 ) {
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
-    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val glassPill = isGlassSupported() && !reduceDynamicBlur &&
-        com.music.zenith.ui.components.LocalNavBarGlass.current
     val coroutineScope = rememberCoroutineScope()
     // Slower and softer than the tab pill: a Search tap lifts, holds and settles
     // over a longer, rounder spring rather than a quick pop.
@@ -881,15 +1027,6 @@ private fun SharedTransitionScope.StandaloneTabBody(
         }
     }
 
-    var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    val density = LocalDensity.current
-    val insetPx = with(density) { PILL_INSET.toPx() }
-    val growPx = with(density) { PILL_GROW_HEIGHT.toPx() } * glassIndicator.lift
-    val w = boxSize.width.toFloat()
-    val h = boxSize.height.toFloat()
-    val restSize = Size((w - 2f * insetPx).coerceAtLeast(1f), (h - 2f * insetPx).coerceAtLeast(1f))
-    val liftedSize = Size(w + growPx, h + growPx)
-
     Box(
         modifier = modifier
             .sharedElement(
@@ -903,12 +1040,24 @@ private fun SharedTransitionScope.StandaloneTabBody(
                 scaleX = 1f + STANDALONE_SWELL * swell
                 scaleY = 1f + STANDALONE_SWELL * swell
             }
-            .onSizeChanged { boxSize = it }
     ) {
         CompositionLocalProvider(LocalGlassExport provides barGlass) {
             Tab(
                 icon = {
-                    Box(Modifier.layerBackdrop(iconLayer)) { standaloneTab.icon() }
+                    Box(
+                        if (sharedIconKey != null) {
+                            Modifier.sharedElement(
+                                sharedContentState = rememberSharedContentState(sharedIconKey),
+                                boundsTransform = LiquidBounds,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                zIndexInOverlay = 2f
+                            )
+                        } else {
+                            Modifier
+                        }
+                    ) {
+                        Box(Modifier.layerBackdrop(iconLayer)) { standaloneTab.icon() }
+                    }
                 },
                 title = standaloneTab.title,
                 isInline = isInline,
@@ -1442,6 +1591,17 @@ private fun SharedTransitionScope.ExpandedTabs(
                                             boundsTransform = LiquidBounds,
                                             animatedVisibilityScope = animatedVisibilityScope,
                                             zIndexInOverlay = 1f
+                                        )
+                                    } else if (scope.standaloneTab == null &&
+                                        tab.key == scope.inlineStandaloneTab?.key
+                                    ) {
+                                        // Search dipecah jadi lingkaran saat inline: ikonnya dibagi
+                                        // dengan ikon lingkaran supaya meluncur, bukan memudar lalu muncul.
+                                        Modifier.sharedElement(
+                                            sharedContentState = rememberSharedContentState(SPLIT_SEARCH_ICON_KEY),
+                                            boundsTransform = LiquidBounds,
+                                            animatedVisibilityScope = animatedVisibilityScope,
+                                            zIndexInOverlay = 2f
                                         )
                                     } else {
                                         Modifier.animateEnterExitTab(

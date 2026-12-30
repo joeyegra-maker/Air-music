@@ -1,10 +1,12 @@
 package com.music.zenith.data.discord
 
+import android.content.Context
 import android.os.Build
 import android.util.Base64
+import android.webkit.WebSettings
+import com.music.zenith.auth.browserUserAgent
 import org.json.JSONObject
 import java.util.Locale
-import java.util.UUID
 
 /**
  * The `X-Super-Properties` header Discord's own Android client sends on every
@@ -21,36 +23,41 @@ import java.util.UUID
  * request is exactly what a real client never does.
  */
 object SuperProperties {
-    // Constants from research for Discord Android 314.13
-    private const val CLIENT_VERSION = "314.13 - Stable"
-    private const val CLIENT_BUILD_NUMBER = 314013
-    private const val RELEASE_CHANNEL = "googleRelease"
+    // Discord web client build; the token comes from a discord.com web login
+    private const val CLIENT_BUILD_NUMBER = 667580
+    private const val RELEASE_CHANNEL = "stable"
 
-    // Lazy loaded properties to avoid re-generating UUIDs
+    private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    /** Same user agent as the login WebView. */
+    val userAgent: String by lazy {
+        browserUserAgent(
+            runCatching { appContext?.let { WebSettings.getDefaultUserAgent(it) } }.getOrNull(),
+        )
+    }
+
     val superProperties: JSONObject by lazy {
         JSONObject().apply {
             put("os", "Android")
-            put("browser", "Discord Android")
-            put("device", Build.DEVICE)
-            put("system_locale", Locale.getDefault().toString())
-            put("client_version", CLIENT_VERSION)
-            put("release_channel", RELEASE_CHANNEL)
-            put("device_vendor_id", UUID.randomUUID().toString())
-            put("client_uuid", UUID.randomUUID().toString())
-            put("client_launch_id", UUID.randomUUID().toString())
+            put("browser", "Android Chrome")
+            put("device", "Android")
+            put("system_locale", Locale.getDefault().toLanguageTag())
+            put("browser_user_agent", userAgent)
+            put("browser_version", userAgent.substringAfter("Chrome/").substringBefore(' '))
             put("os_version", Build.VERSION.RELEASE)
-            put("os_sdk_version", Build.VERSION.SDK_INT.toString())
+            put("referrer", "")
+            put("referring_domain", "")
+            put("release_channel", RELEASE_CHANNEL)
             put("client_build_number", CLIENT_BUILD_NUMBER)
             put("client_event_source", JSONObject.NULL)
-            put("design_id", 0)
         }
     }
 
     val superPropertiesBase64: String by lazy {
         Base64.encodeToString(superProperties.toString().toByteArray(), Base64.NO_WRAP)
-    }
-
-    val userAgent: String by lazy {
-        "Discord-Android/$CLIENT_BUILD_NUMBER;RNA"
     }
 }

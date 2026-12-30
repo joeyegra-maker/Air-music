@@ -16,7 +16,7 @@ enum class CanvasProvider(val label: String) {
 
     companion object {
         /** The order the app shipped with before it became configurable. */
-        val defaultOrder: List<CanvasProvider> = listOf(ZENITH, APPLE_MUSIC, M8TEC, TIDAL, BOIDU, SPOTIFY, VIVI)
+        val defaultOrder: List<CanvasProvider> = listOf(ZENITH, M8TEC, APPLE_MUSIC, TIDAL, BOIDU, SPOTIFY, VIVI)
 
         /** What the old "prioritize Spotify" switch produced. */
         val spotifyFirst: List<CanvasProvider> =

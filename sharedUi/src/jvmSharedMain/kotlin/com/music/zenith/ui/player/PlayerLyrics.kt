@@ -97,7 +97,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
@@ -455,6 +454,41 @@ private val LYRIC_EASING = Easing { fraction ->
     (1f - (1f + x) * exp(-x)) / SPRING_REACHED
 }
 private const val LYRIC_SETTLE_MS = 400
+
+/** Stiffness of the glide back after a hand scroll; higher is quicker. */
+private const val GLIDE_RATE = 7f
+private const val GLIDE_TIMEOUT_S = 3f
+
+private class ReturnGlide {
+    var pending = false
+    var velocity = 0f
+}
+
+/** How far below the top the focused line sits, as a share of the list height. */
+private const val FOCUS_DROP = 0.06f
+
+private const val WAVE_INACTIVE_ALPHA = 0.35f
+private const val WAVE_BROWSING_ALPHA = 0.60f
+private const val WAVE_INACTIVE_SCALE = 0.93f
+
+/** Rise time plus a settle tail of one and a half times as long. */
+private const val WAVE_SCROLL_STRETCH = 2.5f
+private val WAVE_RISE = androidx.compose.animation.core.CubicBezierEasing(0.41f, 0f, 0.12f, 0.99f)
+
+/** Rises to a slight overshoot, then settles back: damping 0.78. */
+private val WAVE_SCROLL_EASING = Easing { fraction ->
+    val peak = 1.02f
+    val split = 0.4f
+    val t = fraction.coerceIn(0f, 1f)
+    when {
+        t >= 1f -> 1f
+        t < split -> peak * WAVE_RISE.transform(t / split)
+        else -> {
+            val u = (t - split) / (1f - split)
+            1f + (peak - 1f) * 0.5f * (1f + kotlin.math.cos(Math.PI.toFloat() * u))
+        }
+    }
+}
 
 /**
  * How the rows fan out as the panel moves between lines.
@@ -1467,7 +1501,6 @@ private fun ContentDrawScope.sweepTo(
 
     for (visualLine in 0 until layout.lineCount) {
         val lineStart = layout.getLineStart(visualLine)
-        val lineEndVisible = layout.getLineEnd(visualLine, visibleEnd = true)
         val lineEndAll = layout.getLineEnd(visualLine, visibleEnd = false)
 
         // Lines whose character-range start is past the sweep boundary have
@@ -1583,8 +1616,6 @@ internal fun Modifier.lyricsGlassDisc(
     hazeState: HazeState? = null,
 ): Modifier {
     val pressed by interaction.collectIsPressedAsState()
-    val reduceBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val blurred = hazeState != null && !reduceBlur
     val press by animateFloatAsState(
         targetValue = if (pressed) 0.9f else 1f,
         animationSpec = tween(durationMillis = 140),
@@ -1626,10 +1657,10 @@ internal fun TranslationToggleButton(
     hazeState: HazeState? = null,
 ) {
     val active = showingTranslation || state is LyricsTranslationUiState.Loading
-    val tint = when {
-        !enabled || state is LyricsTranslationUiState.SameLanguage -> LocalPlayerTint.current.copy(alpha = 0.42f)
-        active -> LocalPlayerTint.current
-        else -> LocalPlayerTint.current.copy(alpha = 0.78f)
+    val tint = if (!enabled || state is LyricsTranslationUiState.SameLanguage) {
+        Color.White.copy(alpha = 0.42f)
+    } else {
+        Color.White
     }
     val glassInteraction = remember { MutableInteractionSource() }
     Box(
@@ -1694,11 +1725,11 @@ internal fun RomanizationToggleButton(
     val loading = state is LyricsTranslationUiState.Loading
     val romanizeActive = showingRomanization || loading
     val globeActive = expanded || romanizeActive || (popoverMode && menu?.open == true)
-    val globeTint = if (globeActive) LocalPlayerTint.current else LocalPlayerTint.current.copy(alpha = 0.78f)
-    val romanizeTint = when {
-        !enabled || state is LyricsTranslationUiState.SameLanguage -> LocalPlayerTint.current.copy(alpha = 0.42f)
-        romanizeActive -> LocalPlayerTint.current
-        else -> LocalPlayerTint.current.copy(alpha = 0.78f)
+    val globeTint = Color.White
+    val romanizeTint = if (!enabled || state is LyricsTranslationUiState.SameLanguage) {
+        Color.White.copy(alpha = 0.42f)
+    } else {
+        Color.White
     }
     val globeInteraction = remember { MutableInteractionSource() }
     val romanizeInteraction = remember { MutableInteractionSource() }
@@ -1789,7 +1820,7 @@ internal fun RomanizationToggleButton(
                     Icon(
                         imageVector = Icons.Rounded.SwapHoriz,
                         contentDescription = stringResource(Res.string.lyrics_provider_current),
-                        tint = LocalPlayerTint.current.copy(alpha = 0.78f),
+                        tint = Color.White,
                         modifier = Modifier.size(19.dp),
                     )
                 }
@@ -1819,6 +1850,8 @@ internal fun LyricsGlobeMenuHost(
     onRomanize: () -> Unit,
     onProviders: () -> Unit,
     hazeState: dev.chrisbanes.haze.HazeState? = null,
+    /** Rows listed above the globe's own. */
+    extra: List<LyricsMenuEntry> = emptyList(),
 ) {
     val popover = LocalLyricsMenuPopover.current
     val romanizeLabel = stringResource(
@@ -1826,7 +1859,7 @@ internal fun LyricsGlobeMenuHost(
     )
     val providerLabel = stringResource(Res.string.lyrics_provider_current)
     val romanizeEnabled = enabled && state !is LyricsTranslationUiState.SameLanguage
-    val entries = listOf(
+    val entries = extra + listOf(
         LyricsMenuEntry(romanizeLabel, Icons.Rounded.SortByAlpha, romanizeEnabled) {
             menu.open = false
             onRomanize()
@@ -1884,7 +1917,8 @@ private fun LyricsGlobeMenuFallback(menu: LyricsGlobeMenu, entries: List<LyricsM
                     val p = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
                     layout(p.width, p.height) {
                         p.place(
-                            (anchor.left - rootOrigin.x).toInt(),
+                            (anchor.left - rootOrigin.x).toInt()
+                                .coerceAtMost((constraints.maxWidth - p.width).coerceAtLeast(0)),
                             (anchor.top - rootOrigin.y - 10.dp.toPx()).toInt() - p.height,
                         )
                     }
@@ -2243,6 +2277,11 @@ private fun LyricsPanelList(
 
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val lyricsBlur by PlayerSettings.lyricsBlur.collectAsStateWithLifecycle()
+    val luminaOnly by PlayerSettings.glowWave.collectAsStateWithLifecycle()
+    val luminaCombo by PlayerSettings.luminaFlow.collectAsStateWithLifecycle()
+    // Efek fokus, blur, dan scroll Lumina dipakai juga oleh Lumina Flow.
+    val glowWave = luminaOnly || luminaCombo
+    val scrollEasing = if (glowWave) WAVE_SCROLL_EASING else LYRIC_EASING
     val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
 
     val glowing = !reduceAnimation && !reduceDynamicBlur && lyricsBlur &&
@@ -2318,6 +2357,14 @@ private fun LyricsPanelList(
     // every line while the reader's place in the song is unchanged, and a reset
     // here would snap the panel back to the top mid-read.
     var placed by remember(trackKey) { mutableStateOf(false) }
+    // Set by a hand scroll, so the way back is taken as one spring glide.
+    val glide = remember(trackKey) { ReturnGlide() }
+    LaunchedEffect(glide, browsing) {
+        if (browsing) {
+            glide.pending = true
+            glide.velocity = 0f
+        }
+    }
     // Unsynced text has no line to hold anywhere, and centred it would only
     // open with half a screen of nothing above the first verse.
     val centered = centerFocus && isSynced
@@ -2326,7 +2373,13 @@ private fun LyricsPanelList(
     // middle of the viewport.
     val focusOffset: (Int) -> Int = { size ->
         if (!centered) {
-            0
+            // Held a little below the top so the line just sung stays visible.
+            if (isSynced) {
+                val info = listState.layoutInfo
+                ((info.viewportEndOffset - info.viewportStartOffset) * FOCUS_DROP).toInt()
+            } else {
+                0
+            }
         } else {
             val info = listState.layoutInfo
             (info.viewportStartOffset + info.viewportEndOffset) / 2 - size / 2
@@ -2364,6 +2417,43 @@ private fun LyricsPanelList(
                     }
                     placed = true
                 }
+                // Coming back from a hand scroll. The target is re-read every
+                // frame, so it works whether or not the line is on screen, and
+                // the speed carries over if the next line arrives mid-glide.
+                glide.pending -> {
+                    // No per-row fan-out here: over a long way it tears apart.
+                    run = ScrollRun(0, 0f, LYRIC_SETTLE_MS)
+                    listState.scroll {
+                        var last = withFrameNanos { it }
+                        var elapsed = 0f
+                        var arrived = false
+                        while (!arrived && elapsed < GLIDE_TIMEOUT_S) {
+                            withFrameNanos { now ->
+                                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 1f / 30f)
+                                last = now
+                                elapsed += dt
+                                val info = listState.layoutInfo
+                                val item = info.visibleItemsInfo.firstOrNull { it.index == focusLine }
+                                val reach = info.viewportSize.height.toFloat()
+                                val remaining = when {
+                                    item != null -> (item.offset - focusOffset(item.size)).toFloat()
+                                    focusLine > listState.firstVisibleItemIndex -> reach
+                                    else -> -reach
+                                }
+                                // Critically damped: eases in, eases out, no bounce.
+                                glide.velocity += (GLIDE_RATE * GLIDE_RATE * remaining -
+                                    2f * GLIDE_RATE * glide.velocity) * dt
+                                val step = glide.velocity * dt
+                                val moved = scrollBy(step)
+                                val atEnd = abs(step) > 1f && moved == 0f
+                                arrived = atEnd ||
+                                    (item != null && abs(remaining) < 1f && abs(glide.velocity) < 20f)
+                            }
+                        }
+                    }
+                    glide.pending = false
+                    glide.velocity = 0f
+                }
                 // Already on screen, which is the ordinary case of handing over
                 // to the next line: its distance is known, so the move can be
                 // given the run-up's own duration and curve instead of the
@@ -2371,7 +2461,8 @@ private fun LyricsPanelList(
                 visible != null -> {
                     // The run-up stretched by the spring's tail: most of the move
                     // is done inside the run-up, the rest settles under the line.
-                    val span = (scrollLead(lines, clock.longValue) * SCROLL_MOVE_STRETCH).toInt()
+                    val stretch = if (glowWave) WAVE_SCROLL_STRETCH else SCROLL_MOVE_STRETCH
+                    val span = (scrollLead(lines, clock.longValue) * stretch).toInt()
                     val distance = (visible.offset - focusOffset(visible.size)).toFloat()
                     run = ScrollRun(run.id + 1, distance, span)
                     // The same curve the rows catch up on. Two different
@@ -2380,7 +2471,7 @@ private fun LyricsPanelList(
                     // looking like the panel cannot keep up with itself.
                     listState.animateScrollBy(
                         value = distance,
-                        animationSpec = tween(durationMillis = span, easing = LYRIC_EASING),
+                        animationSpec = tween(durationMillis = span, easing = scrollEasing),
                     )
                 }
                 // Somewhere off screen — after a seek, or a long instrumental
@@ -2434,7 +2525,10 @@ private fun LyricsPanelList(
             // below takes taps at the initial pass, so while a pick is open it
             // would swallow every choice before the row ever saw it.
             .revealLyricsControlsOnTap(!controlsOpen && !picking, onBottomHalfTap)
-            .fadingEdges(),
+            .fadingEdges(
+                topFade = LocalLyricsTopFade.current,
+                topClear = if (LocalLyricsTopFade.current > 28.dp) 0.15f else 0f,
+            ),
         // Each row carries GLOW_ROOM of its own inset for the halo, so the
         // list hands that much back — otherwise the lines would sit a glow's
         // width further apart and further in than they used to.
@@ -2510,9 +2604,18 @@ private fun LyricsPanelList(
             val blur by animateDpAsState(
                 targetValue = when {
                     !isSynced || reduceDynamicBlur || !lyricsBlur || browsing || isActive -> 0.dp
+                    glowWave -> when {
+                        distance == 0 || distance > 6 -> 0.dp
+                        distance == 1 -> 1.dp
+                        else -> 2.dp
+                    }
                     else -> LINE_FALLOFF_BLUR[step.coerceAtMost(LINE_FALLOFF_BLUR.lastIndex)]
                 },
-                animationSpec = tween(LYRIC_SETTLE_MS, delayMillis = fadeDelay, easing = LYRIC_EASING),
+                animationSpec = if (glowWave) {
+                    tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                } else {
+                    tween(LYRIC_SETTLE_MS, delayMillis = fadeDelay, easing = LYRIC_EASING)
+                },
                 label = "lyricBlur",
             )
             val lineAlpha by animateFloatAsState(
@@ -2521,10 +2624,15 @@ private fun LyricsPanelList(
                     isActive -> 1f
                     // Reading by hand is not following along: the stack flattens
                     // to one brightness so no row is being pointed at.
-                    browsing -> BROWSING_ALPHA
+                    browsing -> if (glowWave) WAVE_BROWSING_ALPHA else BROWSING_ALPHA
+                    glowWave -> WAVE_INACTIVE_ALPHA
                     else -> falloff[step]
                 },
-                animationSpec = tween(LYRIC_SETTLE_MS, delayMillis = fadeDelay, easing = LYRIC_EASING),
+                animationSpec = if (glowWave) {
+                    tween(750 + fadeDelay, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                } else {
+                    tween(LYRIC_SETTLE_MS, delayMillis = fadeDelay, easing = LYRIC_EASING)
+                },
                 label = "lyricAlpha",
             )
             if (line.isGap) {
@@ -2647,12 +2755,17 @@ private fun LyricsPanelList(
                     targetValue = when {
                         pressed -> PRESSED_SCALE
                         isActive -> 1f
+                        glowWave -> if (browsing || !isSynced) 1f else WAVE_INACTIVE_SCALE
                         else -> INACTIVE_SCALE
                     },
-                    animationSpec = tween(
-                        durationMillis = if (pressed) 120 else LYRIC_SETTLE_MS,
-                        easing = LYRIC_EASING,
-                    ),
+                    animationSpec = if (glowWave && !pressed) {
+                        tween(800 + 2 * fadeDelay, easing = androidx.compose.animation.core.FastOutSlowInEasing)
+                    } else {
+                        tween(
+                            durationMillis = if (pressed) 120 else LYRIC_SETTLE_MS,
+                            easing = LYRIC_EASING,
+                        )
+                    },
                     label = "lyricScale",
                 )
                 // Apple's bloom on the line being sung. Fades in and out with
@@ -2695,9 +2808,9 @@ private fun LyricsPanelList(
                         } else {
                             val elapsed = since.floatValue
                             run.delta * (
-                                LYRIC_EASING.transform(
+                                scrollEasing.transform(
                                     (elapsed / run.durationMs).coerceIn(0f, 1f),
-                                ) - LYRIC_EASING.transform(
+                                ) - scrollEasing.transform(
                                     ((elapsed - staggerDelay) / run.durationMs)
                                         .coerceIn(0f, 1f),
                                 )
@@ -3114,12 +3227,45 @@ private fun PanelVoice(
     )
     val motionLine = LocalMotionLyricLine.current
     val liquidFlow by PlayerSettings.liquidFlow.collectAsStateWithLifecycle()
-    if (motionLine != null && rise && liquidFlow && line.isWordSynced && line.timingSource == null) {
+    val glowWave by PlayerSettings.glowWave.collectAsStateWithLifecycle()
+    val luminaFlow by PlayerSettings.luminaFlow.collectAsStateWithLifecycle()
+    if (glowWave && rise && line.isWordSynced && line.timingSource == null) {
+        // Inactive rows are dimmed as a whole by the list, so only the sung
+        // line dims its unsung words.
+        val waveTail by animateFloatAsState(
+            targetValue = if (sung || !isActive) 1f else WAVE_INACTIVE_ALPHA,
+            animationSpec = tween(750, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            label = "waveTail",
+        )
+        Box(
+            modifier = modifier.padding(room),
+            contentAlignment = if (alignsRight(line.text, alignEnd, laneLocked)) {
+                AbsoluteAlignment.TopRight
+            } else {
+                AbsoluteAlignment.TopLeft
+            },
+        ) {
+            GlowWaveLyricLine(
+                line = line,
+                clock = clock,
+                style = lyricStyle,
+                dimAlpha = waveTail,
+                color = Color.White,
+            )
+        }
+    } else if (motionLine != null && rise && (liquidFlow || luminaFlow) &&
+        line.isWordSynced && line.timingSource == null
+    ) {
         // Efek Motion: huruf naik, membesar, dan bloom mengikuti kepala karaoke.
+        // Di Lumina Flow baris tidak fokus sudah diredupkan oleh daftar.
         val motionTail by animateFloatAsState(
-            targetValue = if (sung) 1f else UNSUNG_ALPHA,
+            targetValue = when {
+                sung || (luminaFlow && !isActive) -> 1f
+                else -> UNSUNG_ALPHA
+            },
             label = "motionTail",
         )
+        val motionColor = if (luminaFlow) Color.White else color
         Box(
             modifier = modifier.padding(room),
             contentAlignment = if (alignsRight(line.text, alignEnd, laneLocked)) {
@@ -3132,8 +3278,8 @@ private fun PanelVoice(
                 line,
                 { clock.longValue },
                 lyricStyle,
-                color.copy(alpha = motionTail),
-                color,
+                motionColor.copy(alpha = motionTail),
+                motionColor,
                 Modifier,
             )
         }

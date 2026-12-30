@@ -6,6 +6,9 @@ const val HOME_SLOT_TOP_PICKS = "slot:top-picks"
 /** Key of the Find Your Mood slot on Home. */
 const val HOME_SLOT_MOODS = "slot:moods"
 
+/** Key of the Playlists Made for You slot on Home. */
+const val HOME_SLOT_MADE_FOR_YOU = "slot:made-for-you"
+
 /** Keys of the fixed rows of the Library tab. Shelves use [homeShelfKey]. */
 const val LIBRARY_SLOT_PINNED = "slot:library-pinned"
 const val LIBRARY_SLOT_LINKS = "slot:library-links"
@@ -61,6 +64,60 @@ data class HomeLayout(val slots: List<HomeSlot> = emptyList()) {
     fun encode(): String = slots.joinToString("\n") { (if (it.hidden) "1" else "0") + it.key }
 
     companion object {
+        val DEFAULT_HOME = HomeLayout(
+            listOf(
+                HomeSlot(HOME_SLOT_TOP_PICKS),
+                HomeSlot("shelf:quick-picks"),
+                HomeSlot("shelf:cover dan remix"),
+                HomeSlot("shelf:listen-again"),
+                HomeSlot(HOME_SLOT_MADE_FOR_YOU),
+                HomeSlot("shelf:my speed dial", hidden = true),
+                HomeSlot("slot:moods", hidden = true),
+                HomeSlot("shelf:fresh finds, old favorites"),
+                HomeSlot("shelf:temuan baru, favorit lama"),
+                HomeSlot("shelf:recents", hidden = true),
+                HomeSlot("shelf:dari koleksi anda"),
+                HomeSlot("shelf:lagu trending untuk kamu"),
+                HomeSlot("shelf:dari komunitas"),
+                HomeSlot("shelf:rilis baru"),
+                HomeSlot("shelf:album untuk kamu"),
+                HomeSlot("shelf:featured playlists for you"),
+                HomeSlot("shelf:albums & singles"),
+                HomeSlot("shelf:new albums & singles"),
+                HomeSlot("shelf:trending", hidden = true),
+                HomeSlot("shelf:covers and remixes"),
+                HomeSlot("shelf:from your library"),
+                HomeSlot("shelf:from the community"),
+                HomeSlot("shelf:trending songs for you"),
+                HomeSlot("shelf:your daily discover"),
+                HomeSlot("shelf:new releases"),
+                HomeSlot("shelf:albums for you"),
+                HomeSlot("shelf:mixed for you"),
+                HomeSlot("shelf:hip hop hits"),
+                HomeSlot("shelf:song mixes"),
+                HomeSlot("shelf:trending community playlists"),
+                HomeSlot("shelf:pop"),
+                HomeSlot("shelf:forgotten favorites"),
+                HomeSlot("shelf:live performances"),
+                HomeSlot("shelf:indie corner 🎧"),
+                HomeSlot("shelf:indie & alternative"),
+            ),
+        )
+
+        val DEFAULT_LIBRARY = HomeLayout(
+            listOf(
+                HomeSlot(LIBRARY_SLOT_PINNED),
+                HomeSlot(LIBRARY_SLOT_LINKS),
+                HomeSlot(LIBRARY_SLOT_ON_DEVICE, hidden = true),
+                HomeSlot("shelf:playlists"),
+                HomeSlot("shelf:artists"),
+                HomeSlot("shelf:podcasts", hidden = true),
+                HomeSlot("slot:library-replay", hidden = true),
+                HomeSlot("shelf:subscriptions"),
+                HomeSlot("shelf:albums"),
+            ),
+        )
+
         fun decode(text: String?): HomeLayout = HomeLayout(
             text.orEmpty().lineSequence()
                 .filter { it.length > 1 }

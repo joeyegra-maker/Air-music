@@ -87,6 +87,7 @@ fun AiProvidersDialog(
     val scope = rememberCoroutineScope()
     val shape = RoundedCornerShape(ALERT_CORNER)
     val motion = rememberMacOSPopupState(onClosed = onDismiss)
+    val jelly = rememberJellyMenuTouch()
     BackHandler(enabled = !keysOpen && !modelOpen) { motion.requestClose() }
 
     val keyResults = results
@@ -115,6 +116,9 @@ fun AiProvidersDialog(
                 modifier = Modifier
                     .width(ALERT_WIDTH)
                     .macOSPopupMotion(motion)
+                    .jellyPopIn(animateIn = false)
+                    .iosMenuJelly(jelly, 0.5f, 0.5f)
+                    .iosMenuTouchHost(jelly, Color.Transparent, swallowDrag = false)
                     .clip(shape)
                     .alertSurface(hazeState, frosted = true, shape = shape)
                     .clickable(

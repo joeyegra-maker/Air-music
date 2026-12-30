@@ -134,6 +134,7 @@ fun PlaylistPickerSheet(
     song: Song? = null,
     startCreating: Boolean = false,
     offline: Boolean = false,
+    onCreateMix: ((String, PlaylistPrivacy, Uri?) -> Unit)? = null,
 ) {
     var creating by remember { mutableStateOf(startCreating) }
     // By id rather than by value: the list is re-fetched under an open sheet,
@@ -181,8 +182,19 @@ fun PlaylistPickerSheet(
                     // the form, so that bar closes it instead.
                     onBack = if (startCreating) null else ({ creating = false }),
                     onClose = { closeAfter {} },
-                    onCreate = { name, privacy, cover -> closeAfter { onCreate(name, privacy, cover) } },
+                    onCreate = { name, privacy, cover, mix ->
+                        closeAfter {
+                            val createMix = onCreateMix
+                            if (mix && createMix != null) {
+                                createMix(name, privacy, cover)
+                            } else {
+                                onCreate(name, privacy, cover)
+                            }
+                        }
+                    },
                     offline = offline,
+                    // Mix disembunyikan sementara: fitur ini masih banyak bug.
+                    showMix = false,
                 )
             } else {
                 SheetTopBar(
@@ -432,8 +444,9 @@ private fun PlaylistRow(playlist: UserPlaylist, selected: Boolean, onClick: () -
 private fun NewPlaylistForm(
     onBack: (() -> Unit)?,
     onClose: () -> Unit,
-    onCreate: (String, PlaylistPrivacy, Uri?) -> Unit,
+    onCreate: (String, PlaylistPrivacy, Uri?, Boolean) -> Unit,
     offline: Boolean,
+    showMix: Boolean = false,
 ) {
     var name by remember { mutableStateOf("") }
     var privacy by remember { mutableStateOf(PlaylistPrivacy.PRIVATE) }
@@ -449,12 +462,13 @@ private fun NewPlaylistForm(
     // up saves the tap that would otherwise always follow.
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    val submit: () -> Unit = {
+    val submitAs: (Boolean) -> Unit = { mix ->
         if (name.isNotBlank()) {
             focusManager.clearFocus()
-            onCreate(name, privacy, if (offline) null else cover)
+            onCreate(name, privacy, if (offline) null else cover, mix)
         }
     }
+    val submit: () -> Unit = { submitAs(false) }
 
     Column(
         Modifier
@@ -664,6 +678,24 @@ private fun NewPlaylistForm(
                 text = stringResource(R.string.create_playlist),
                 style = MaterialTheme.typography.titleMedium,
             )
+        }
+        // Mix: playlist khusus tempat transisi custom (titik, panjang, kurva) bisa diedit.
+        if (showMix) {
+            androidx.compose.material3.OutlinedButton(
+                onClick = { submitAs(true) },
+                // Dimatikan sementara: fitur Mix masih banyak bug.
+                enabled = false,
+                shape = RoundedCornerShape(26.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 22.dp, end = 22.dp, bottom = 22.dp)
+                    .height(52.dp),
+            ) {
+                Text(
+                    text = "Buat Mix",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         }
         Spacer(Modifier.navigationBarsPadding())
     }

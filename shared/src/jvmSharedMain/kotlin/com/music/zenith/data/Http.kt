@@ -10,6 +10,7 @@ import okio.ForwardingSource
 import okio.Source
 import okio.buffer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -130,13 +131,101 @@ object Http {
         chain.proceed(request)
     }
 
+    /** Node googlevideo yang baru gagal disambung, dan sampai kapan diletakkan paling belakang. */
+    private val deadMediaHosts = ConcurrentHashMap<String, Long>()
+    private const val MEDIA_CONNECT_TIMEOUT_SECONDS = 6
+    private const val DEAD_HOST_MS = 5 * 60 * 1000L
+
+    /**
+     * URL googlevideo mencantumkan server cadangannya di parameter `mn`. Bila satu node tidak
+     * bisa disambung, permintaan yang sama dicoba ke node berikutnya.
+     */
+    private val mediaHostInterceptor = okhttp3.Interceptor { chain ->
+        val request = chain.request()
+        val url = request.url
+        if (!url.host.endsWith(".googlevideo.com")) return@Interceptor chain.proceed(request)
+        val prefix = url.host.substringBefore("---", "")
+        val alternates = if (prefix.isEmpty()) {
+            emptyList()
+        } else {
+            url.queryParameter("mn").orEmpty().split(',')
+                .filter { it.isNotBlank() }
+                .map { "$prefix---$it.googlevideo.com" }
+        }
+        val now = System.currentTimeMillis()
+        val hosts = (listOf(url.host) + alternates)
+            .distinct()
+            .sortedBy { if ((deadMediaHosts[it] ?: 0L) > now) 1 else 0 }
+        var failure: java.io.IOException? = null
+        for (host in hosts) {
+            try {
+                val response = chain
+                    .withConnectTimeout(MEDIA_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .proceed(request.newBuilder().url(url.newBuilder().host(host).build()).build())
+                deadMediaHosts.remove(host)
+                return@Interceptor response
+            } catch (e: java.io.IOException) {
+                if (chain.call().isCanceled() || !isConnectFailure(e)) throw e
+                deadMediaHosts[host] = System.currentTimeMillis() + DEAD_HOST_MS
+                DebugLog.d("Zenith", "media host unreachable: $host (${e.javaClass.simpleName})")
+                failure = e
+            }
+        }
+        throw failure ?: java.io.IOException("No media host reachable for ${url.host}")
+    }
+
+    private fun isConnectFailure(e: java.io.IOException): Boolean =
+        e is java.net.ConnectException ||
+            e is java.net.NoRouteToHostException ||
+            e is java.net.UnknownHostException ||
+            (e is java.net.SocketTimeoutException && e.message.orEmpty().contains("connect"))
+
+    private val YOUTUBE_DOMAINS = listOf(
+        "googlevideo.com",
+        "youtube.com",
+        "youtubei.googleapis.com",
+        "youtube-nocookie.com",
+    )
+
+    /**
+     * YouTube's hosts resolved to IPv4 only, so the `player` request and the
+     * media fetch leave by the same address family. A host with no IPv4 address
+     * keeps all of its own. Everything else resolves as the system does.
+     */
+    private val youTubeDns = okhttp3.Dns { host ->
+        val all = okhttp3.Dns.SYSTEM.lookup(host)
+        val h = host.lowercase()
+        if (YOUTUBE_DOMAINS.any { h == it || h.endsWith(".$it") }) {
+            all.filter { it is java.net.Inet4Address }.ifEmpty { all }
+        } else {
+            all
+        }
+    }
+
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
         .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        .dns(youTubeDns)
+        // YouTube on IPv4 only, on networks where the families split its link
+        // from its media; everything else resolves as the system does.
+        .dns(YouTubeAddressFamily.dns)
+        .addInterceptor(YouTubeAddressFamily.connectGuard)
         .addInterceptor(webDavInterceptor)
+        .addInterceptor(mediaHostInterceptor)
+        .addInterceptor(OwnerMedia)
         .apply { if (USAGE_LOGGING_ENABLED) addNetworkInterceptor(usageInterceptor) }
         .build()
+
+    /** Closing an idle TLS socket can perform network I/O, so never do it on the caller's thread. */
+    private val connectionEvictor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "zenith-connection-evictor").apply { isDaemon = true }
+    }
+
+    /** Drops pooled connections, so the next request opens one over the address family now in force. */
+    fun evictConnections() {
+        connectionEvictor.execute { client.connectionPool.evictAll() }
+    }
 }

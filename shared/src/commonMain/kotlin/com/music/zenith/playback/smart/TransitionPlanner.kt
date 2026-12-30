@@ -537,6 +537,9 @@ private fun incomingGridEntry(next: TrackAnalysis, audibleStart: Double, beatSec
 const val PHRASE_BARS_SHORT = 8
 const val PHRASE_BARS_LONG = 16
 
+/** The shortest phrase the per-pair editor may ask for; every length from here to [PHRASE_BARS_LONG] is planned. */
+const val PHRASE_BARS_MIN = 2
+
 /** Beats per bar in the 4/4 grid every phrase length is counted on. */
 private const val BEATS_PER_BAR = 4
 
@@ -1311,8 +1314,11 @@ private fun wholeBars(seconds: Double, beatSeconds: Double, maximum: Double): Do
 }
 
 /** The outgoing downbeat at or up to [tolerance] before [time], so an exit lands on the one. */
-private fun onDownbeatBefore(analysis: TrackAnalysis, time: Double, tolerance: Double): Double =
-    timedValueNearOrBefore(analysis.downbeats, time, tolerance) ?: time
+private fun onDownbeatBefore(analysis: TrackAnalysis, time: Double, tolerance: Double): Double {
+    // A manual mix-out point is kept exactly where the listener put it.
+    if (analysis.mixOutCandidates.any { it.type == "manual" }) return time
+    return timedValueNearOrBefore(analysis.downbeats, time, tolerance) ?: time
+}
 
 /**
  * How long a mix should run when the tracks are related but not phrase-switchable.
@@ -1497,6 +1503,13 @@ fun planTransition(
     advanced: Boolean = false,
     phraseBars: Int = 0,
     mixWindow: Boolean = false,
+    // Gaya pilihan pendengar (DJ_FILTER atau EQUAL_POWER); null membiarkan gaya hasil planner.
+    styleOverride: TransitionStyle? = null,
+    // Titik masuk pilihan pendengar pada lagu yang masuk, dalam detik lagu itu; null mengikuti planner.
+    incomingCueOverride: Double? = null,
+    // Titik keluar pilihan pendengar: akhir transisi persis di sini, panjangnya sesuai bar pilihan.
+    manualOutEnd: Double? = null,
+    manualBars: Int = 0,
 ): TransitionPlan {
     val plan = planTransitionInner(
         analysis = analysis,
@@ -1512,11 +1525,109 @@ fun planTransition(
         advanced = advanced,
         phraseBars = phraseBars,
     )
-    if (!mixWindow) return plan
+    val styled = applyIncomingCue(
+        applyManualTiming(
+            applyStyleOverride(plan, styleOverride, nextAnalysis),
+            manualOutEnd,
+            manualBars,
+            currentTime.orZero(),
+        ),
+        incomingCueOverride,
+        max(nextAnalysis.duration.orZero(), trackDurationSeconds(nextTrack)),
+    )
+    if (!mixWindow) return styled
     return clampToMixWindow(
-        plan,
+        styled,
         length = max(duration.orZero(), trackDurationSeconds(currentTrack)),
         playbackTime = max(0.0, currentTime.orZero()),
+    )
+}
+
+/**
+ * Gaya pilihan pendengar menggantikan gaya hasil planner. Hanya rencana yang memang berupa mix
+ * (DJ_BLEND/DJ_FILTER) yang disentuh; gapless, blocked, dan crossfade biasa dibiarkan. Waktu mulai
+ * dan akhir tidak berubah, jadi marker seek bar dan jendela unduh tetap sama.
+ */
+private fun applyStyleOverride(
+    plan: TransitionPlan,
+    style: TransitionStyle?,
+    nextAnalysis: TrackAnalysis,
+): TransitionPlan {
+    if (style == null || plan.blocked) return plan
+    if (plan.transitionStyle != TransitionStyle.DJ_BLEND && plan.transitionStyle != TransitionStyle.DJ_FILTER) {
+        return plan
+    }
+    return when (style) {
+        TransitionStyle.DJ_FILTER -> plan.copy(
+            transitionStyle = TransitionStyle.DJ_FILTER,
+            filterSweep = FILTER_SWEEP,
+            filterVariant = FilterTransitionVariant.SWEEP,
+        )
+        TransitionStyle.EQUAL_POWER -> {
+            val cue = incomingStartPoint(nextAnalysis)
+            plan.copy(
+                transitionStyle = TransitionStyle.EQUAL_POWER,
+                incomingCueTime = cue,
+                incomingHandoffTime = cue,
+                incomingPlaybackRate = 1.0,
+                outgoingPlaybackRate = 1.0,
+                bassSwap = false,
+                filterSweep = 0.0,
+                phaseLock = false,
+                echoSeconds = 0.0,
+            )
+        }
+        else -> plan
+    }
+}
+
+/**
+ * Waktu transisi pilihan pendengar: berakhir tepat di [end] dan panjangnya [bars] bar (atau panjang
+ * rencana bila tidak ada grid), tanpa diselaraskan ulang ke downbeat atau phrase oleh planner.
+ */
+private fun applyManualTiming(plan: TransitionPlan, end: Double?, bars: Int, currentTime: Double): TransitionPlan {
+    if (end == null || !end.isFinite() || end <= 0.0 || plan.blocked) return plan
+    if (plan.transitionStyle == TransitionStyle.GAPLESS) return plan
+    val fade = if (bars > 0 && plan.beatSeconds > 0.0) bars * 4 * plan.beatSeconds else plan.fadeSeconds
+    val start = (end - fade.coerceAtLeast(0.5)).coerceAtLeast(0.0)
+    return plan.copy(
+        transitionStart = start,
+        transitionEnd = end,
+        fadeSeconds = end - start,
+        shouldStart = currentTime >= start,
+    )
+}
+
+/**
+ * Titik masuk pilihan pendengar: lagu yang masuk mulai diputar dari [cue], bukan dari titik pilihan
+ * planner. Jarak ke titik serah-terima dipertahankan. Diabaikan untuk rencana gapless atau blocked,
+ * dan bila sisa lagu setelah overlap terlalu pendek.
+ */
+private fun applyIncomingCue(plan: TransitionPlan, cue: Double?, nextLength: Double): TransitionPlan {
+    if (cue == null || !cue.isFinite() || cue < 0.0 || plan.blocked) return plan
+    if (plan.transitionStyle == TransitionStyle.GAPLESS) return plan
+    val resume = cue + plan.fadeSeconds * plan.incomingPlaybackRate
+    if (nextLength > 0 && resume + MIN_INCOMING_CLEARANCE_SECONDS > nextLength) return plan
+    val runway = max(0.0, plan.incomingHandoffTime - plan.incomingCueTime)
+    return plan.copy(
+        incomingCueTime = cue,
+        incomingHandoffTime = cue + runway,
+    )
+}
+
+/**
+ * Salinan analisis yang titik keluarnya dipaksa ke [time] (detik lagu ini): konten dianggap berakhir
+ * di sana dan hanya itu kandidat keluarnya, jadi planner mengakhiri mix di titik itu, disejajarkan
+ * ke downbeat terdekat sebelumnya.
+ */
+fun TrackAnalysis.withManualMixOut(time: Double): TrackAnalysis {
+    if (!time.isFinite() || time <= 0.0) return this
+    val end = if (duration > 0.0) min(time, duration) else time
+    return copy(
+        contentEndTime = end,
+        mixOutTime = 0.0,
+        outroStartTime = 0.0,
+        mixOutCandidates = listOf(MixCandidate(end, 1.0, "manual")),
     )
 }
 
@@ -1681,7 +1792,7 @@ private fun planTransitionInner(
     // bar-aligned mix of exactly that many bars takes priority. A null answer
     // means the evidence will not support it, so the adaptive plan below runs
     // unchanged.
-    if (phraseBars == PHRASE_BARS_SHORT || phraseBars == PHRASE_BARS_LONG) {
+    if (phraseBars in PHRASE_BARS_MIN..PHRASE_BARS_LONG) {
         phraseBarPlan(
             analysis = analysis,
             nextAnalysis = nextAnalysis,

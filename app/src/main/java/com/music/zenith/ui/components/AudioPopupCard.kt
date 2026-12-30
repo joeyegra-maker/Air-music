@@ -64,10 +64,13 @@ internal fun AudioPopupCard(
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val frost = LocalPlayerFrost.current
+    val glassTint = playerGlassTint()
+    val glassAlpha = playerGlassAlpha()
     // onDismiss now fires once the exit has played; scrim, Back and Done all
     // go through the same reverse animation.
     val popup = rememberMacOSPopupState(onClosed = onDismiss)
     androidx.activity.compose.BackHandler { popup.requestClose() }
+    val jelly = rememberJellyMenuTouch()
 
     Box(
         modifier = modifier
@@ -86,6 +89,9 @@ internal fun AudioPopupCard(
                 .width(POPUP_WIDTH)
                 .macOSPopupMotion(popup)
                 .jellyPopIn(animateIn = false)
+                // The ⋯ menu's jelly: the card follows a dragging finger.
+                .iosMenuJelly(jelly, 0.5f, 0.5f)
+                .iosMenuTouchHost(jelly, Color.Transparent)
                 .clip(POPUP_CARD_SHAPE)
                 .then(
                     // The ⋯ menu's frost — see [PlayerDrawer], whose drawers
@@ -93,13 +99,25 @@ internal fun AudioPopupCard(
                     when {
                         reduceDynamicBlur -> Modifier.background(MenuFrostDark)
                         frost != null -> with(frost) {
-                            Modifier.frostPanel(POPUP_CARD_SHAPE, MenuFrostDark.copy(alpha = MENU_FROST_ALPHA))
+                            Modifier.frostPanel(
+                                POPUP_CARD_SHAPE,
+                                glassTint.copy(alpha = glassAlpha),
+                                PLAYER_GLASS_SATURATION,
+                            )
                         }
-                        else -> Modifier.liveMenuFrost(hazeState, MenuFrostDark)
+                        else -> Modifier.liveMenuFrost(hazeState, glassTint, glassAlpha)
                     }
                 )
-                .liquidGlassRim(POPUP_CARD_SHAPE)
-                .touchGlow()
+                // Kaca dari frost sudah membawa rim sendiri, sama seperti nav bar.
+                .then(
+                    if (frost == null || reduceDynamicBlur) {
+                        Modifier.liquidGlassRim(POPUP_CARD_SHAPE, strength = popupRimStrength())
+                    } else {
+                        Modifier
+                    },
+                )
+                .popupShade()
+                .glassGlow(POPUP_CARD_SHAPE)
                 // Swallows the tap before it reaches the scrim behind, so
                 // touching the card itself never dismisses it.
                 .clickable(

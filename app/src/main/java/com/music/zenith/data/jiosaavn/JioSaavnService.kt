@@ -101,11 +101,6 @@ data class RawSearchResponse(
     val results: List<RawSongItem> = emptyList()
 )
 
-@Serializable
-data class RawSongsResponse(
-    val songs: List<RawSongItem> = emptyList()
-)
-
 /**
  * Put uncensored catalogue rows ahead of their clean duplicates.
  *

@@ -1741,15 +1741,21 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         fromSeconds: Double,
         toSeconds: Double,
         sampleRate: Int,
+        editor: Boolean = false,
     ): com.music.zenith.playback.loopmix.LoopRegion? {
         if (uri.getQueryParameter("v") == null && uri.authority == "source") return null
         val began = SystemClock.elapsedRealtime()
-        val copy = runCatching { copyToRead(trackId, uri, durationSeconds) }.getOrNull()
-            ?: runCatching { partialCopyToRead(trackId, uri, durationSeconds, toSeconds) }.getOrNull()
-            ?: run {
-                Log.d(TAG, "Loop region $trackId: no copy holds ${"%.1f".format(Locale.ROOT, toSeconds)}s yet")
-                return null
+        val copy: Copy = (
+            if (editor) {
+                editorCopyToRead(trackId, uri, durationSeconds, toSeconds)
+            } else {
+                runCatching { copyToRead(trackId, uri, durationSeconds) }.getOrNull()
+                    ?: runCatching { partialCopyToRead(trackId, uri, durationSeconds, toSeconds) }.getOrNull()
             }
+            ) ?: run {
+            Log.d(TAG, "Loop region $trackId: no copy holds ${"%.1f".format(Locale.ROOT, toSeconds)}s yet")
+            return null
+        }
         val (stereo, start) = copy.open()?.use { source ->
             AudioDecoder.decodeRegionStereo(source, max(0.0, fromSeconds), toSeconds) { stopped }
         } ?: return null
@@ -1804,13 +1810,16 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
         val analysisUri = if (uri.getQueryParameter("v") != null || uri.authority != "source") {
             uri
         } else {
-            sourceAnalysisUris[trackId] ?: return null
+            sourceAnalysisUris[trackId] ?: ownCompleteCopy(uri) ?: return null
         }
         val began = SystemClock.elapsedRealtime()
-        val copy = runCatching { copyToRead(trackId, analysisUri, durationSeconds) }.getOrNull() ?: return null
+        // Permintaan baru membatalkan decode lama yang masih berjalan.
+        val epochCounter = waveEpochs.getOrPut(trackId) { java.util.concurrent.atomic.AtomicInteger() }
+        val epoch = epochCounter.incrementAndGet()
+        val copy = editorCopyToRead(trackId, analysisUri, durationSeconds, toSeconds) ?: return null
         val chosen = SystemClock.elapsedRealtime()
         val bands = copy.open()?.use { source ->
-            MixWaveform.build(source, fromSeconds, toSeconds, bins) { stopped }
+            MixWaveform.build(source, fromSeconds, toSeconds, bins) { stopped || epochCounter.get() != epoch }
         }
         Log.d(
             TAG,
@@ -1819,6 +1828,56 @@ class TrackAnalyzer(private val context: Context, private val cache: AudioCache)
                 "${bands?.decodedFrom?.let { "%.1f".format(Locale.ROOT, it) } ?: "-"}s",
         )
         return bands
+    }
+
+    private val editorRefetchAt = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Salinan audio untuk editor mix. Bila tidak ada yang terbaca, alasannya dicatat ke Copy Log
+     * dan cache diminta mengambil ulang salinan analisis (paling sering sekali per 30 detik).
+     */
+    private fun editorCopyToRead(trackId: String, uri: Uri, durationSeconds: Double, untilSeconds: Double): Copy? {
+        val found = runCatching { copyToRead(trackId, uri, durationSeconds) }.getOrNull()
+            ?: runCatching { partialCopyToRead(trackId, uri, durationSeconds, untilSeconds) }.getOrNull()
+        if (found != null) return found
+        val renditions = cache.renditionsOf(uri)
+        val held = renditions.joinToString { r ->
+            "${r.key}:${r.cachedPrefix}/${r.contentLength}${if (r.key in badRenditions) "!bad" else ""}"
+        }.ifEmpty { "none" }
+        note(trackId, "editor: no readable audio copy ($held)")
+        if (!LocalAudioSource.isLocal(uri)) {
+            val now = SystemClock.elapsedRealtime()
+            val last = editorRefetchAt[trackId]
+            if (last == null || now - last > 30_000L) {
+                editorRefetchAt[trackId] = now
+                cache.requestAnalysisHead(uri, force = true, refetch = true)
+            }
+        }
+        return null
+    }
+
+    /** Generasi decode waveform: permintaan baru membatalkan decode lama yang masih berjalan. */
+    private val waveEpochs = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+
+    /**
+     * Audio stereo untuk pratinjau editor mix, dibaca dari salinan yang sama dengan yang dipakai
+     * analisis (termasuk salinan YouTube Opus untuk lagu bersumber addon), karena titik mix
+     * dihitung pada audio itu. Null bila belum ada salinan yang bisa dibaca. Blocking.
+     */
+    fun previewRegion(
+        trackId: String,
+        uri: Uri,
+        durationSeconds: Double,
+        fromSeconds: Double,
+        toSeconds: Double,
+        sampleRate: Int,
+    ): com.music.zenith.playback.loopmix.LoopRegion? {
+        val analysisUri = if (uri.getQueryParameter("v") != null || uri.authority != "source") {
+            uri
+        } else {
+            sourceAnalysisUris[trackId] ?: return null
+        }
+        return loopRegion(trackId, analysisUri, durationSeconds, fromSeconds, toSeconds, sampleRate, editor = true)
     }
 
     fun release() {

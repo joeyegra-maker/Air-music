@@ -32,7 +32,19 @@ object CanvasIndex {
     private var file: File? = null
 
     fun init(context: Context) {
-        val target = File(context.cacheDir, "canvas_index.json")
+        val target = File(context.noBackupFilesDir, "canvas_index.json")
+        val legacy = File(context.cacheDir, "canvas_index.json")
+        if (legacy.exists()) {
+            if (!target.exists()) {
+                target.parentFile?.mkdirs()
+                if (!legacy.renameTo(target)) {
+                    runCatching { legacy.copyTo(target, overwrite = false) }
+                    legacy.delete()
+                }
+            } else {
+                legacy.delete()
+            }
+        }
         file = target
         runCatching {
             if (!target.exists()) return@runCatching

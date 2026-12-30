@@ -3,8 +3,11 @@ package com.music.zenith.ui.replay
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,8 +45,15 @@ import org.intellij.lang.annotations.Language
 internal fun MinutesAtmosphere(
     modifier: Modifier = Modifier,
     active: Boolean,
+    colors: List<Color> = emptyList(),
 ) {
     var seconds by remember { mutableFloatStateOf(MINUTES_START_SECONDS) }
+    // The glows follow the story's artwork and fade between palettes.
+    val tint0 by animateColorAsState(minutesTint(colors, 0), tween(1200), label = "minutesTint0")
+    val tint1 by animateColorAsState(minutesTint(colors, 1), tween(1200), label = "minutesTint1")
+    val tint2 by animateColorAsState(minutesTint(colors, 2), tween(1200), label = "minutesTint2")
+    val tint3 by animateColorAsState(minutesTint(colors, 3), tween(1200), label = "minutesTint3")
+    val tintBase by animateColorAsState(minutesBase(colors), tween(1200), label = "minutesBase")
     val shader = remember {
         if (MinutesShaderSupport.supported) runCatching { MinutesAgsl() }.getOrNull() else null
     }
@@ -59,7 +69,7 @@ internal fun MinutesAtmosphere(
 
     Box(modifier) {
         if (shader != null) {
-            Spacer(Modifier.fillMaxSize().drawBehind { shader.draw(this, seconds) })
+            Spacer(Modifier.fillMaxSize().drawBehind { shader.draw(this, seconds, tint0, tint1, tint2, tint3, tintBase) })
         } else {
             Spacer(
                 Modifier
@@ -67,12 +77,12 @@ internal fun MinutesAtmosphere(
                     .drawWithCache {
                         val w = size.width
                         val h = size.height
-                        val lights = MinutesGlows.map { l ->
+                        val lights = MinutesGlows.mapIndexed { index, l ->
                             val center = Offset(w * l.fx, h * l.fy)
                             val radius = w * l.r
                             MinutesCachedGlow(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(l.color.copy(alpha = l.k), Color.Transparent),
+                                    colors = listOf(minutesFallbackTint(index, tint0, tint1, tint2, tint3, tintBase).copy(alpha = l.k), Color.Transparent),
                                     center = center,
                                     radius = radius,
                                 ),
@@ -91,7 +101,7 @@ internal fun MinutesAtmosphere(
                             endY = h,
                         )
                         onDrawBehind {
-                            drawRect(MinutesBase)
+                            drawRect(tintBase)
                             val t = seconds
                             for (i in lights.indices) {
                                 val l = lights[i]
@@ -114,6 +124,37 @@ internal fun MinutesAtmosphere(
 
 private const val MINUTES_START_SECONDS = 8f
 private val MinutesBase = Color(0xFF0B0414)
+
+private val MinutesDefaults = listOf(
+    Color(0xFF5C38B8),
+    Color(0xFF4A1A55),
+    Color(0xFF9C8AD6),
+    Color(0xFF1F0F4D),
+)
+
+/** Glow [index] of the minutes story: the artwork's colours when known, else the purple default. */
+private fun minutesTint(colors: List<Color>, index: Int): Color {
+    if (colors.isEmpty()) return MinutesDefaults[index]
+    val c = colors[index % colors.size]
+    return when (index) {
+        1 -> lerp(c, Color.Black, 0.30f)
+        2 -> lerp(c, Color.White, 0.35f)
+        3 -> lerp(c, Color.Black, 0.45f)
+        else -> c
+    }
+}
+
+private fun minutesBase(colors: List<Color>): Color =
+    if (colors.isEmpty()) MinutesBase else lerp(colors[0], Color.Black, 0.88f)
+
+private fun minutesFallbackTint(index: Int, a: Color, b: Color, c: Color, d: Color, base: Color): Color =
+    when (index) {
+        0 -> a
+        1 -> b
+        2 -> c
+        3 -> d
+        else -> lerp(b, c, 0.5f)
+    }
 
 private class MinutesCachedGlow(val brush: Brush, val center: Offset, val radius: Float)
 
@@ -192,9 +233,22 @@ private class MinutesAgsl {
     private val shader = RuntimeShader(MINUTES_AGSL)
     private val brush = ShaderBrush(shader)
 
-    fun draw(scope: DrawScope, time: Float) {
+    fun draw(
+        scope: DrawScope,
+        time: Float,
+        c0: Color,
+        c1: Color,
+        c2: Color,
+        c3: Color,
+        base: Color,
+    ) {
         shader.setFloatUniform("iResolution", scope.size.width, scope.size.height)
         shader.setFloatUniform("iTime", time)
+        shader.setFloatUniform("iC0", c0.red, c0.green, c0.blue)
+        shader.setFloatUniform("iC1", c1.red, c1.green, c1.blue)
+        shader.setFloatUniform("iC2", c2.red, c2.green, c2.blue)
+        shader.setFloatUniform("iC3", c3.red, c3.green, c3.blue)
+        shader.setFloatUniform("iBase", base.red, base.green, base.blue)
         scope.drawRect(brush = brush)
     }
 }
@@ -203,6 +257,11 @@ private class MinutesAgsl {
 private const val MINUTES_AGSL = """
 uniform float2 iResolution;
 uniform float iTime;
+uniform float3 iC0;
+uniform float3 iC1;
+uniform float3 iC2;
+uniform float3 iC3;
+uniform float3 iBase;
 
 float hash(float2 p) {
     return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
@@ -238,12 +297,12 @@ half4 main(float2 fc) {
     ) - 0.5;
     float2 w = p + warp * 0.18;
 
-    float3 almostBlack = float3(0.040, 0.014, 0.075);
-    float3 midnight = float3(0.12, 0.06, 0.30);
-    float3 plum = float3(0.29, 0.10, 0.33);
-    float3 lavender = float3(0.61, 0.54, 0.84);
-    float3 violet = float3(0.36, 0.22, 0.72);
-    float3 dusty = float3(0.71, 0.41, 0.56);
+    float3 almostBlack = iBase;
+    float3 midnight = iC3;
+    float3 plum = iC1;
+    float3 lavender = iC2;
+    float3 violet = iC0;
+    float3 dusty = mix(iC1, iC2, 0.5);
 
     float3 col = almostBlack;
     col = blob(col, w, float2(asp * (0.20 + 0.06 * sin(t * 0.12)), 0.14 + 0.04 * cos(t * 0.09)), 0.78, violet, 0.78);

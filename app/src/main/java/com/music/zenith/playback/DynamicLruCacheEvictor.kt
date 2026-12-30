@@ -65,6 +65,13 @@ class DynamicLruCacheEvictor(
     private var protectedSize = 0L
     private var currentSize = 0L
 
+    /** The entry written or read most recently; its spans are never the first to go. */
+    @Volatile private var activeKey: String? = null
+
+    /** Spans of the entry in use, or touched within [ACTIVE_WINDOW_MS], are evicted only as a last resort. */
+    private fun isActive(span: CacheSpan, now: Long): Boolean =
+        span.key == activeKey || now - span.lastTouchTimestamp < ACTIVE_WINDOW_MS
+
     /**
      * Whether the cache entry [key] holds a copy worth keeping over ordinary
      * ones — lossless or Dolby. Such entries are passed over by eviction for as
@@ -87,12 +94,14 @@ class DynamicLruCacheEvictor(
     override fun onCacheInitialized() = Unit
 
     override fun onStartFile(cache: Cache, key: String, position: Long, length: Long) {
+        activeKey = key
         if (length != C.LENGTH_UNSET.toLong()) {
             evictCache(cache, length)
         }
     }
 
     override fun onSpanAdded(cache: Cache, span: CacheSpan) {
+        activeKey = span.key
         if (isHead(span) && protectedSize + span.length <= headBudgetBytes) {
             protectedHeads.add(span)
             protectedSize += span.length
@@ -126,27 +135,36 @@ class DynamicLruCacheEvictor(
     fun applyNow(cache: Cache) = evictCache(cache, 0)
 
     private fun evictCache(cache: Cache, requiredSpace: Long) {
+        val now = System.currentTimeMillis()
         while (currentSize + requiredSpace > maxBytes) {
-            // The oldest span that is not a kept quality copy goes first.
-            val victim = leastRecentlyUsed.firstOrNull { !keeps(cache, it) }
-            if (victim != null) {
-                cache.removeSpan(victim)
+            // 1. Oldest span of an ordinary copy that nobody is using right now.
+            val ordinary = leastRecentlyUsed.firstOrNull { !isActive(it, now) && !keeps(cache, it) }
+            if (ordinary != null) {
+                cache.removeSpan(ordinary)
                 continue
             }
-            // Only kept copies and protected heads are left. Heads are released
-            // below first; once none remain, the oldest kept span is the last
-            // resort, so the ceiling is still a ceiling.
-            if (protectedHeads.isEmpty() && leastRecentlyUsed.isNotEmpty()) {
-                cache.removeSpan(leastRecentlyUsed.first())
+            // 2. Protected opening of an ordinary copy that is idle.
+            val idleHead = protectedHeads.firstOrNull { !isActive(it, now) && !keeps(cache, it) }
+            if (idleHead != null) {
+                cache.removeSpan(idleHead)
                 continue
             }
-            // Nothing left but protected heads. Releasing the oldest back to
-            // ordinary LRU is what stops the exemption from becoming a way to
-            // wedge the cache above its own ceiling: the loop then evicts it on
-            // the next pass like any other span.
-            val oldest = protectedHeads.pollFirst() ?: return
-            protectedSize -= oldest.length
-            leastRecentlyUsed.add(oldest)
+            // 3. Only kept (lossless / Dolby) copies or the track in use are left. An idle
+            // kept span goes before anything being played or fetched, so a new track can
+            // always be cached instead of evicting its own spans as fast as it writes them.
+            val idleKept = leastRecentlyUsed.firstOrNull { !isActive(it, now) }
+            if (idleKept != null) {
+                cache.removeSpan(idleKept)
+                continue
+            }
+            val idleKeptHead = protectedHeads.firstOrNull { !isActive(it, now) }
+            if (idleKeptHead != null) {
+                cache.removeSpan(idleKeptHead)
+                continue
+            }
+            // 4. Last resort, so the ceiling is still a ceiling.
+            val any = leastRecentlyUsed.firstOrNull() ?: protectedHeads.firstOrNull() ?: return
+            cache.removeSpan(any)
         }
     }
 
@@ -160,6 +178,9 @@ class DynamicLruCacheEvictor(
          * tracks stay analysable without meaningfully denting the cache.
          */
         const val DEFAULT_HEAD_BUDGET_BYTES = 96L * 1024 * 1024
+
+        /** How long after its last touch a span still counts as in use. */
+        const val ACTIVE_WINDOW_MS = 10L * 60 * 1000
 
         fun compare(lhs: CacheSpan, rhs: CacheSpan): Int {
             val delta = lhs.lastTouchTimestamp - rhs.lastTouchTimestamp

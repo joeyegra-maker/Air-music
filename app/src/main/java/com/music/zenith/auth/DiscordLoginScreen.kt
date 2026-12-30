@@ -78,6 +78,21 @@ private const val NO_WEBAUTHN_SNIPPET = """
     })()
 """
 
+/** Clears the WebView's Discord login so a revoked token isn't read back. */
+internal fun clearDiscordWebSession() {
+    android.webkit.WebStorage.getInstance().deleteAllData()
+    val manager = android.webkit.CookieManager.getInstance()
+    val origin = "https://discord.com"
+    manager.getCookie(origin)?.split(';')?.forEach { entry ->
+        val name = entry.substringBefore('=').trim()
+        if (name.isNotEmpty()) {
+            manager.setCookie(origin, "$name=; Max-Age=0; Path=/")
+            manager.setCookie(origin, "$name=; Max-Age=0; Path=/; Domain=.discord.com")
+        }
+    }
+    manager.flush()
+}
+
 private val WEBVIEW_VERSION_TOKEN = Regex("""Version/\d+(\.\d+)*\s*""")
 
 /**

@@ -3,8 +3,11 @@ package com.music.zenith.ui.replay
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,8 +45,16 @@ import org.intellij.lang.annotations.Language
 internal fun IntroAtmosphere(
     modifier: Modifier = Modifier,
     active: Boolean,
+    colors: List<Color> = emptyList(),
 ) {
     var seconds by remember { mutableFloatStateOf(INTRO_START_SECONDS) }
+    // The lights follow the lead artwork (Apple Music Replay) and fade from one
+    // palette to the next instead of cutting.
+    val tint0 by animateColorAsState(introTint(colors, 0), tween(1200), label = "introTint0")
+    val tint1 by animateColorAsState(introTint(colors, 1), tween(1200), label = "introTint1")
+    val tint2 by animateColorAsState(introTint(colors, 2), tween(1200), label = "introTint2")
+    val tint3 by animateColorAsState(introTint(colors, 3), tween(1200), label = "introTint3")
+    val tintBase by animateColorAsState(introBase(colors), tween(1200), label = "introBase")
     val shader = remember {
         if (IntroShaderSupport.supported) runCatching { IntroAgsl() }.getOrNull() else null
     }
@@ -59,7 +70,7 @@ internal fun IntroAtmosphere(
 
     Box(modifier) {
         if (shader != null) {
-            Spacer(Modifier.fillMaxSize().drawBehind { shader.draw(this, seconds) })
+            Spacer(Modifier.fillMaxSize().drawBehind { shader.draw(this, seconds, tint0, tint1, tint2, tint3, tintBase) })
         } else {
             Spacer(
                 Modifier
@@ -67,12 +78,12 @@ internal fun IntroAtmosphere(
                     .drawWithCache {
                         val w = size.width
                         val h = size.height
-                        val lights = IntroLights.map { l ->
+                        val lights = IntroLights.mapIndexed { index, l ->
                             val center = Offset(w * l.fx, h * l.fy)
                             val radius = w * l.r
                             FallbackLight(
                                 brush = Brush.radialGradient(
-                                    colors = listOf(l.color.copy(alpha = l.k), Color.Transparent),
+                                    colors = listOf(fallbackTint(index, tint0, tint1, tint2, tint3, tintBase).copy(alpha = l.k), Color.Transparent),
                                     center = center,
                                     radius = radius,
                                 ),
@@ -91,7 +102,7 @@ internal fun IntroAtmosphere(
                             endY = h,
                         )
                         onDrawBehind {
-                            drawRect(IntroBase)
+                            drawRect(tintBase)
                             val t = seconds
                             for (i in lights.indices) {
                                 val l = lights[i]
@@ -114,6 +125,30 @@ internal fun IntroAtmosphere(
 
 private const val INTRO_START_SECONDS = 3f
 private val IntroBase = Color(0xFF240B07)
+
+private val IntroDefaults = listOf(
+    Color(0xFF9E0D1F),
+    Color(0xFFEB5C12),
+    Color(0xFFFABD2E),
+    Color(0xFF616619),
+)
+
+/** Light [index] of the intro: the artwork's own colours when known, else the warm default. */
+private fun introTint(colors: List<Color>, index: Int): Color =
+    if (colors.isEmpty()) IntroDefaults[index] else colors[index % colors.size]
+
+/** Darkest layer: the lead colour sunk almost to black. */
+private fun introBase(colors: List<Color>): Color =
+    if (colors.isEmpty()) IntroBase else lerp(colors[0], Color.Black, 0.82f)
+
+private fun fallbackTint(index: Int, a: Color, b: Color, c: Color, d: Color, base: Color): Color =
+    when (index) {
+        0 -> a
+        1 -> b
+        2 -> c
+        3 -> d
+        else -> base
+    }
 
 private class FallbackLight(val brush: Brush, val center: Offset, val radius: Float)
 
@@ -192,9 +227,22 @@ private class IntroAgsl {
     private val shader = RuntimeShader(INTRO_AGSL)
     private val brush = ShaderBrush(shader)
 
-    fun draw(scope: DrawScope, time: Float) {
+    fun draw(
+        scope: DrawScope,
+        time: Float,
+        c0: Color,
+        c1: Color,
+        c2: Color,
+        c3: Color,
+        base: Color,
+    ) {
         shader.setFloatUniform("iResolution", scope.size.width, scope.size.height)
         shader.setFloatUniform("iTime", time)
+        shader.setFloatUniform("iC0", c0.red, c0.green, c0.blue)
+        shader.setFloatUniform("iC1", c1.red, c1.green, c1.blue)
+        shader.setFloatUniform("iC2", c2.red, c2.green, c2.blue)
+        shader.setFloatUniform("iC3", c3.red, c3.green, c3.blue)
+        shader.setFloatUniform("iBase", base.red, base.green, base.blue)
         scope.drawRect(brush = brush)
     }
 }
@@ -203,6 +251,11 @@ private class IntroAgsl {
 private const val INTRO_AGSL = """
 uniform float2 iResolution;
 uniform float iTime;
+uniform float3 iC0;
+uniform float3 iC1;
+uniform float3 iC2;
+uniform float3 iC3;
+uniform float3 iBase;
 
 float hash(float2 p) {
     return fract(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
@@ -237,11 +290,11 @@ half4 main(float2 fc) {
     ) - 0.5;
     float2 w = p + warp * 0.16;
 
-    float3 crimson = float3(0.60, 0.04, 0.12);
-    float3 orange = float3(0.93, 0.37, 0.07);
-    float3 gold = float3(0.99, 0.75, 0.19);
-    float3 olive = float3(0.36, 0.38, 0.09);
-    float3 brown = float3(0.13, 0.055, 0.04);
+    float3 crimson = iC0;
+    float3 orange = iC1;
+    float3 gold = iC2;
+    float3 olive = iC3;
+    float3 brown = iBase;
 
     float3 col = brown;
     col = blob(col, w, float2(asp * (0.18 + 0.06 * sin(t * 0.13)), 0.16 + 0.04 * cos(t * 0.10)), 0.70, crimson, 0.98);

@@ -21,6 +21,12 @@ data class AlbumLogo(
     val aspect: Float,
     /** Lowercased asset format (`svg`, `png`, ...); "" when unknown. */
     val format: String = "",
+    /** A community upload: a pre-framed 16:9 canvas the uploader positioned. */
+    val framed: Boolean = false,
+    /** Manual button colour (opaque ARGB) set on the web; null means read it from the logo. */
+    val accent: Int? = null,
+    /** Manual page colour (opaque ARGB) set on the web. */
+    val pageColor: Int? = null,
 )
 
 /**
@@ -30,8 +36,12 @@ data class AlbumLogo(
 object AlbumLogoRepository {
 
     private const val TAG = "AlbumLogo"
-    private const val CACHE_SIZE = 64
+    private const val CACHE_SIZE = 200
     private const val MISS_TTL_MS = 3 * 60 * 1000L
+    private const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
+    private const val REFRESH_GAP_MS = 30 * 1000L
+    private const val PERSIST_GAP_MS = 24L * 60 * 60 * 1000
+    private val ACCENT_HEX = Regex("^#[0-9a-fA-F]{6}$")
 
     private val APP_KEY: String by lazy { com.music.zenith.ui.performance.FrameTuning.budget() }
 
@@ -43,6 +53,96 @@ object AlbumLogoRepository {
     private val cache = object : LinkedHashMap<String, Entry>(CACHE_SIZE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>) =
             size > CACHE_SIZE
+    }
+
+    /** Hasil cek ke API; [logo] null berarti API menjawab "tidak ada logo". */
+    class Lookup(val logo: AlbumLogo?)
+
+    @Volatile
+    private var store: java.io.File? = null
+
+    private val refreshedAt = HashMap<String, Long>()
+
+    /** Memuat logo yang pernah ditemukan dari disk, supaya tampil tanpa menunggu API. */
+    fun init(file: java.io.File) {
+        store = file
+        runCatching {
+            if (!file.isFile) return@runCatching
+            val root = JSONObject(file.readText())
+            val now = System.currentTimeMillis()
+            synchronized(cache) {
+                for (key in root.keys()) {
+                    val item = root.optJSONObject(key) ?: continue
+                    val at = item.optLong("at")
+                    if (now - at > MAX_AGE_MS) continue
+                    val logo = storedLogo(item) ?: continue
+                    cache[key] = Entry(logo, at)
+                }
+            }
+        }
+    }
+
+    private fun persist() {
+        val file = store ?: return
+        runCatching {
+            val root = JSONObject()
+            synchronized(cache) {
+                cache.forEach { (k, v) -> v.logo?.let { root.put(k, storeJson(v.at, it)) } }
+            }
+            val tmp = java.io.File(file.path + ".tmp")
+            tmp.writeText(root.toString())
+            tmp.renameTo(file)
+        }
+    }
+
+    private fun storedLogo(item: JSONObject): AlbumLogo? {
+        val url = item.optString("url").takeIf { it.startsWith("http") } ?: return null
+        return AlbumLogo(
+            imageUrl = url,
+            aspect = item.optDouble("aspect", 2.5).toFloat(),
+            format = item.optString("format"),
+            framed = item.optBoolean("framed"),
+            accent = if (item.has("accent")) item.optInt("accent") else null,
+            pageColor = if (item.has("pageColor")) item.optInt("pageColor") else null,
+        )
+    }
+
+    private fun storeJson(at: Long, logo: AlbumLogo): JSONObject = JSONObject().apply {
+        put("at", at)
+        put("url", logo.imageUrl)
+        put("aspect", logo.aspect.toDouble())
+        put("format", logo.format)
+        put("framed", logo.framed)
+        logo.accent?.let { put("accent", it) }
+        logo.pageColor?.let { put("pageColor", it) }
+    }
+
+    /**
+     * Selalu bertanya ke API (tanpa memakai cache), dipanggil tiap halaman album dibuka
+     * supaya logo yang diganti di web ikut berganti. Null berarti API gagal: logo cache
+     * tetap dipakai. Pertanyaan yang sama dalam [REFRESH_GAP_MS] dan jawaban "tidak ada
+     * logo" yang masih baru tidak diulang ke jaringan.
+     */
+    suspend fun refresh(album: String, artist: String, baseUrl: String?): Lookup? {
+        if (baseUrl.isNullOrEmpty()) return null
+        val key = cacheKey(album, artist, baseUrl) ?: return null
+        val known = synchronized(cache) { cache[key] }?.takeIf { it.fresh() }
+        val recent = synchronized(refreshedAt) { refreshedAt[key] }
+            ?.let { System.currentTimeMillis() - it < REFRESH_GAP_MS } == true
+        if (known != null && (known.logo == null || recent)) return Lookup(known.logo)
+
+        val entry = withContext(Dispatchers.IO) {
+            runCatching { lookup(album, artist, baseUrl) }
+                .onFailure { Log.d(TAG, "refresh failed for $album: $it") }
+                .getOrNull()
+        } ?: return null
+        synchronized(cache) { cache[key] = entry }
+        synchronized(refreshedAt) { refreshedAt[key] = System.currentTimeMillis() }
+        val worth = entry.logo != null || known?.logo != null
+        if (worth && (known == null || known.logo != entry.logo || entry.at - known.at > PERSIST_GAP_MS)) {
+            withContext(Dispatchers.IO) { persist() }
+        }
+        return Lookup(entry.logo)
     }
 
     fun cached(album: String, artist: String, baseUrl: String?): AlbumLogo? {
@@ -76,6 +176,8 @@ object AlbumLogoRepository {
 
     fun clear() {
         synchronized(cache) { cache.clear() }
+        synchronized(refreshedAt) { refreshedAt.clear() }
+        runCatching { store?.delete() }
     }
 
     private fun cacheKey(album: String, artist: String, baseUrl: String): String? {
@@ -99,6 +201,8 @@ object AlbumLogoRepository {
             if (!response.isSuccessful) return null
             response.body?.string()
         } ?: return null
+        // Isi yang bukan JSON (halaman error, dll.) bukan jawaban "tidak ada logo".
+        if (runCatching { JSONObject(body) }.isFailure) return null
         return Entry(parse(body))
     }
 
@@ -117,7 +221,12 @@ object AlbumLogoRepository {
             val format = (asset?.optString("format").orEmpty().ifBlank { item.optString("format") })
                 .lowercase(Locale.ROOT)
                 .ifBlank { url.substringBefore('?').substringAfterLast('.', "").lowercase(Locale.ROOT) }
-            return AlbumLogo(imageUrl = url, aspect = aspect, format = format)
+            val framed = item.optJSONObject("license")?.optString("name") == "Community upload"
+            val accent = item.optString("accent").takeIf { ACCENT_HEX.matches(it) }
+                ?.let { (0xFF000000L or it.substring(1).toLong(16)).toInt() }
+            val pageColor = item.optString("pageColor").takeIf { ACCENT_HEX.matches(it) }
+                ?.let { (0xFF000000L or it.substring(1).toLong(16)).toInt() }
+            return AlbumLogo(imageUrl = url, aspect = aspect, format = format, framed = framed, accent = accent, pageColor = pageColor)
         }
         return null
     }

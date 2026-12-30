@@ -105,6 +105,8 @@
     <string name="lyrics_not_available">Lyrics not available</string>
     <string name="lyrics_offset">Lyrics offset</string>
     <string name="lyrics_offset_description">Positive values show lyrics later. Saved for this song only.</string>
+    <string name="lyrics_offset_description_all">Positive values show lyrics later. Applied to every song.</string>
+    <string name="lyrics_offset_apply_all">Apply to all songs</string>
     <string name="lyrics_offset_reset">Reset</string>
     <string name="lyrics_provider_current">Current provider</string>
     <string name="lyrics_provider_fetching">Fetching lyrics…</string>
@@ -169,6 +171,12 @@
     <string name="pull_release">Release to refresh</string>
     <string name="pull_refreshing">Refreshing…</string>
     <string name="explore">New</string>
+    <string name="radio">Radio</string>
+    <string name="radio_live">LIVE</string>
+    <string name="radio_top_stations">Top Stations</string>
+    <string name="radio_local_stations">Stations Near You</string>
+    <string name="radio_genre_stations">%1$s Stations</string>
+    <string name="radio_unavailable">Couldn\'t load radio stations</string>
     <string name="library">Library</string>
     <string name="library_sign_in_description">Sign in to your Google account to see your liked songs, playlists, and YouTube Music history.</string>
     <string name="new_playlist">New playlist</string>
@@ -250,6 +258,9 @@
     <string name="top_pick_most_played_title">Most Played</string>
     <string name="top_pick_label_discover">Discover</string>
     <string name="top_pick_label_mix">Mix for You</string>
+    <string name="top_pick_label_replay">Your Replay</string>
+    <string name="top_pick_replay_tagline">Your year in music</string>
+    <string name="top_pick_replay_more">%1$s and more</string>
     <string name="top_pick_based_on_listening">Based on Your Listening</string>
     <string name="top_pick_just_dropped">Just Dropped</string>
     <string name="top_pick_new_to_you">New to You</string>
@@ -315,5 +326,23 @@
     <string name="mix_view_bars">%1$d Bars</string>
     <string name="mix_view_one_bar">1 Bar</string>
     <string name="mix_view_seconds">%1$d sec</string>
+    <string name="mix_edit_auto">Auto</string>
+    <string name="mix_edit_preset_fade">Fade</string>
+    <string name="mix_edit_preset_rise">Rise</string>
+    <string name="mix_edit_preset_blend">Blend</string>
+    <string name="mix_edit_volume">Volume</string>
+    <string name="mix_edit_eq">EQ</string>
+    <string name="mix_edit_effects">Effects</string>
+    <string name="mix_edit_val_crossfade">Crossfade</string>
+    <string name="mix_edit_val_overlap">Overlap</string>
+    <string name="mix_edit_val_rise">Rise</string>
+    <string name="mix_edit_val_flat">Flat</string>
+    <string name="mix_edit_val_bass_swap">Bass swap</string>
+    <string name="mix_edit_val_bass_cut">Bass cut</string>
+    <string name="mix_edit_val_filter_sweep">Filter sweep</string>
+    <string name="mix_edit_val_none">None</string>
+    <string name="mix_edit_out_point">Mix out</string>
+    <string name="mix_edit_in_point">Mix in</string>
+    <string name="mix_edit_reset">Reset to Auto</string>
     <string name="mix_view_bpm">%1$d bpm</string>
 </resources>

@@ -60,6 +60,8 @@ import com.music.zenith.ui.components.backdrop.backdrops.LayerBackdrop
 import com.music.zenith.ui.components.backdrop.drawBackdrop
 import com.music.zenith.ui.components.backdrop.effects.lens
 import com.music.zenith.ui.components.backdrop.highlight.Highlight
+import com.music.zenith.ui.components.backdrop.GlassRim
+import com.music.zenith.ui.components.backdrop.highlight.HighlightStyle
 import com.music.zenith.ui.components.backdrop.shadow.InnerShadow
 import com.music.zenith.ui.components.backdrop.shadow.Shadow
 import kotlinx.coroutines.CoroutineScope
@@ -154,9 +156,6 @@ internal class GlassPillMotion(
 
     /** How much of the frosted flat pill shows through, `1` at rest. */
     val blurMix: Float get() = 1f - material
-
-    /** Current speed stretch: width scales by `1 + this`, height by `1 - this / 3`. */
-    val deviation: Float get() = stretch()
 
     /** True when nothing is left but the flat pill at rest size. */
     var isFlat by mutableStateOf(true)
@@ -431,10 +430,12 @@ internal fun FlatSelectionPill(
                     )
                 }
             },
+            rim = { GlassRim.Indicator.scaled(ind.rim) },
             highlight = {
-                Highlight.Ambient.copy(
+                Highlight.Default.copy(
                     width = 1.dp,
                     alpha = (REST_RIM_ALPHA * ind.rim).coerceIn(0f, 1f),
+                    style = HighlightStyle.Default(angle = 90f),
                 )
             },
             shadow = null,
@@ -547,6 +548,7 @@ internal fun GlassSelectionPill(
             backdrop = backdrop,
             shape = { shape },
             effects = {
+                
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     // Dari lengkung saat diam ke lengkung saat terangkat, tanpa lompatan
                     // ke pil datar yang mengambil alih sesudah mendarat.
@@ -563,11 +565,13 @@ internal fun GlassSelectionPill(
                     )
                 }
             },
+            rim = { GlassRim.Indicator.scaled(ind.rim) },
             highlight = {
                 val live = motion.material * rimOf(motion.glassPresence)
-                Highlight.Ambient.copy(
+                Highlight.Default.copy(
                     width = 1.dp,
                     alpha = restBlend((REST_RIM_ALPHA * ind.rim).coerceIn(0f, 1f), live),
+                    style = HighlightStyle.Default(angle = 90f),
                 )
             },
             shadow = {
@@ -593,6 +597,9 @@ internal fun GlassSelectionPill(
  * edges visibly warp where the pill stands past them.
  */
 private val PILL_LENS_HEIGHT = 16.dp
+
+/** Blur isi lensa pil saat terangkat penuh. */
+private val PILL_LIFT_BLUR = 5.dp
 private val PILL_LENS_AMOUNT = 32.dp
 
 /** Ikon dan label di dalam pill terangkat membesar sebesar ini pada material penuh (Kyant: 1 -> 1.2). */
@@ -603,7 +610,7 @@ private const val PILL_ICON_LIFT_SCALE = 0.2f
  * At 1 the dispersion paints a thick rainbow around the corners; this keeps
  * only a faint hint of it.
  */
-private const val PILL_CHROMATIC_STRENGTH = 0.15f
+private const val PILL_CHROMATIC_STRENGTH = 0.25f
 
 /** The rim and its shadow are gone by the time the hand-off is 55% through. */
 private fun rimOf(presence: Float): Float = ((presence - 0.45f) / 0.55f).coerceIn(0f, 1f)

@@ -29,6 +29,14 @@ data class ArtistSignature(
     val aspect: Float,
     /** Lowercased asset format (`svg`, `png`, …); "" when unknown. */
     val format: String = "",
+    /** Apple Music style logo upload: a pre-framed 16:9 canvas, drawn like an album logo, no "Signed by". */
+    val framed: Boolean = false,
+    /** Manual button colour (opaque ARGB) set on the web; null means none. */
+    val accent: Int? = null,
+    /** Manual page colour (opaque ARGB) set on the web; null means take it from the artwork. */
+    val pageColor: Int? = null,
+    /** For an Apple Music style logo: the artist's regular signature, shown in About instead. */
+    val companion: ArtistSignature? = null,
 )
 
 /**
@@ -40,9 +48,13 @@ data class ArtistSignature(
 object ArtistSignatureRepository {
 
     private const val TAG = "ArtistSignature"
-    private const val CACHE_SIZE = 64
+    private const val CACHE_SIZE = 200
     private const val MISS_TTL_MS = 3 * 60 * 1000L
+    private const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
+    private const val REFRESH_GAP_MS = 30 * 1000L
+    private const val PERSIST_GAP_MS = 24L * 60 * 60 * 1000
     const val MAX_BASE_URL_LENGTH = 500
+    private val ACCENT_HEX = Regex("^#[0-9a-fA-F]{6}$")
 
     /** Rebuilt at runtime; must match the APP_KEY secret on the signature Worker. */
     private val APP_KEY: String by lazy { com.music.zenith.ui.performance.FrameTuning.budget() }
@@ -55,6 +67,101 @@ object ArtistSignatureRepository {
     private val cache = object : LinkedHashMap<String, Entry>(CACHE_SIZE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>) =
             size > CACHE_SIZE
+    }
+
+    /** Hasil cek ke API; [signature] null berarti API menjawab "tidak ada". */
+    class Lookup(val signature: ArtistSignature?)
+
+    @Volatile
+    private var store: java.io.File? = null
+
+    private val refreshedAt = HashMap<String, Long>()
+
+    /** Memuat signature yang pernah ditemukan dari disk, supaya tampil tanpa menunggu API. */
+    fun init(file: java.io.File) {
+        store = file
+        runCatching {
+            if (!file.isFile) return@runCatching
+            val root = JSONObject(file.readText())
+            val now = System.currentTimeMillis()
+            synchronized(cache) {
+                for (key in root.keys()) {
+                    val item = root.optJSONObject(key) ?: continue
+                    val at = item.optLong("at")
+                    if (now - at > MAX_AGE_MS) continue
+                    val signature = storedSignature(item) ?: continue
+                    cache[key] = Entry(signature, at)
+                }
+            }
+        }
+    }
+
+    private fun persist() {
+        val file = store ?: return
+        runCatching {
+            val root = JSONObject()
+            synchronized(cache) {
+                cache.forEach { (k, v) ->
+                    v.signature?.let { root.put(k, storeJson(it).put("at", v.at)) }
+                }
+            }
+            val tmp = java.io.File(file.path + ".tmp")
+            tmp.writeText(root.toString())
+            tmp.renameTo(file)
+        }
+    }
+
+    private fun storedSignature(item: JSONObject): ArtistSignature? {
+        val url = item.optString("url").takeIf { it.startsWith("http") } ?: return null
+        return ArtistSignature(
+            imageUrl = url,
+            aspect = item.optDouble("aspect", 1.0).toFloat(),
+            format = item.optString("format"),
+            framed = item.optBoolean("framed"),
+            accent = if (item.has("accent")) item.optInt("accent") else null,
+            pageColor = if (item.has("pageColor")) item.optInt("pageColor") else null,
+            companion = item.optJSONObject("companion")?.let { storedSignature(it) },
+        )
+    }
+
+    private fun storeJson(signature: ArtistSignature): JSONObject = JSONObject().apply {
+        put("url", signature.imageUrl)
+        put("aspect", signature.aspect.toDouble())
+        put("format", signature.format)
+        put("framed", signature.framed)
+        signature.accent?.let { put("accent", it) }
+        signature.pageColor?.let { put("pageColor", it) }
+        signature.companion?.let { put("companion", storeJson(it)) }
+    }
+
+    /**
+     * Selalu bertanya ke API (tanpa memakai cache), dipanggil tiap halaman artis dibuka
+     * supaya signature yang diganti di web ikut berganti. Null berarti API gagal: cache
+     * tetap dipakai. Pertanyaan yang sama dalam [REFRESH_GAP_MS] dan jawaban "tidak ada"
+     * yang masih baru tidak diulang ke jaringan. [updates] hanya berdetak bila hasilnya berubah.
+     */
+    suspend fun refresh(artistName: String, baseUrl: String?): Lookup? {
+        if (baseUrl.isNullOrEmpty()) return null
+        val key = cacheKey(artistName, baseUrl) ?: return null
+        val known = synchronized(cache) { cache[key] }?.takeIf { it.fresh() }
+        val recent = synchronized(refreshedAt) { refreshedAt[key] }
+            ?.let { System.currentTimeMillis() - it < REFRESH_GAP_MS } == true
+        if (known != null && (known.signature == null || recent)) return Lookup(known.signature)
+
+        val entry = withContext(Dispatchers.IO) {
+            runCatching { lookup(artistName, baseUrl) }
+                .onFailure { Log.d(TAG, "refresh failed for $artistName: $it") }
+                .getOrNull()
+        } ?: return null
+        synchronized(cache) { cache[key] = entry }
+        synchronized(refreshedAt) { refreshedAt[key] = System.currentTimeMillis() }
+        val changed = known?.signature != entry.signature
+        val worth = entry.signature != null || known?.signature != null
+        if (worth && (known == null || changed || entry.at - known.at > PERSIST_GAP_MS)) {
+            withContext(Dispatchers.IO) { persist() }
+        }
+        if (changed) _updates.value++
+        return Lookup(entry.signature)
     }
 
     private val _updates = MutableStateFlow(0)
@@ -109,6 +216,8 @@ object ArtistSignatureRepository {
     /** Forgets everything, e.g. after the base URL changes. */
     fun clear() {
         synchronized(cache) { cache.clear() }
+        synchronized(refreshedAt) { refreshedAt.clear() }
+        runCatching { store?.delete() }
         _updates.value++
     }
 
@@ -137,6 +246,8 @@ object ArtistSignatureRepository {
         if (!isValidBaseUrl(base)) return Entry(null)
         val url = "$base/v1/signatures?artist=${URLEncoder.encode(artistName, "UTF-8")}"
         val body = get(url) ?: return null
+        // Isi yang bukan JSON (halaman error, dll.) bukan jawaban "tidak ada signature".
+        if (runCatching { JSONObject(body) }.isFailure) return null
         return Entry(parse(body))
     }
 
@@ -158,9 +269,24 @@ object ArtistSignatureRepository {
         var best: ArtistSignature? = null
         var bestScore = Int.MIN_VALUE
         var bestArea = -1L
+        var logo: ArtistSignature? = null
         for (i in 0 until signatures.length()) {
             val sig = signatures.optJSONObject(i) ?: continue
             val url = extractUrl(sig) ?: continue
+            // An Apple Music style logo is kept apart; the regular signatures compete for the other slot.
+            if (sig.optString("style") == "logo") {
+                if (logo == null) {
+                    logo = ArtistSignature(
+                        imageUrl = url,
+                        aspect = extractAspect(sig),
+                        format = extractFormat(sig, url),
+                        framed = true,
+                        accent = accentOf(sig),
+                        pageColor = pageColorOf(sig),
+                    )
+                }
+                continue
+            }
             val score = rank(sig, url)
             // Resolution only breaks ties: a larger raster of the same rank
             // upscales less on the header.
@@ -172,11 +298,23 @@ object ArtistSignatureRepository {
                     imageUrl = url,
                     aspect = extractAspect(sig),
                     format = extractFormat(sig, url),
+                    framed = sig.optString("style") == "logo",
+                    pageColor = pageColorOf(sig),
+                    accent = sig.optString("accent").takeIf { ACCENT_HEX.matches(it) }
+                        ?.let { (0xFF000000L or it.substring(1).toLong(16)).toInt() },
                 )
             }
         }
-        return best
+        return logo?.copy(companion = best) ?: best
     }
+
+    private fun pageColorOf(sig: JSONObject): Int? =
+        sig.optString("pageColor").takeIf { ACCENT_HEX.matches(it) }
+            ?.let { (0xFF000000L or it.substring(1).toLong(16)).toInt() }
+
+    private fun accentOf(sig: JSONObject): Int? =
+        sig.optString("accent").takeIf { ACCENT_HEX.matches(it) }
+            ?.let { (0xFF000000L or it.substring(1).toLong(16)).toInt() }
 
     private fun extractFormat(sig: JSONObject, url: String): String {
         sig.optJSONObject("asset")?.optString("format")?.lowercase(Locale.ROOT)

@@ -4,6 +4,23 @@ import com.music.zenith.sharedui.resources.*
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.delay
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -34,10 +51,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +85,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.FilterQuality
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -108,6 +135,40 @@ private val LANDSCAPE_COMPACT_HEIGHT = 440.dp
 private val LANDSCAPE_GUTTER_COMPACT = 20.dp
 
 /**
+ * Phone-height windows only: room under the right column's row, and past the
+ * right edge, so the controls sit centred rather than low and to the right.
+ */
+private val LANDSCAPE_BOTTOM_COMPACT = 36.dp
+private val LANDSCAPE_END_INSET_COMPACT = 56.dp
+private val LANDSCAPE_PANE_GUTTER_COMPACT = 8.dp
+
+/** How far the transport and the bottom row are shrunk on a phone. */
+private const val LANDSCAPE_TRANSPORT_SCALE = 0.85f
+private const val LANDSCAPE_ACTIONS_SCALE = 0.9f
+
+/** Lyrics page on a phone: smaller lines and header. */
+private const val LANDSCAPE_LYRICS_SCALE = 0.74f
+private const val LANDSCAPE_HEADER_SCALE = 0.85f
+
+/** How long the bottom row stays up over the lyrics after the last touch. */
+private const val LANDSCAPE_ACTIONS_HIDE_MS = 4_000L
+
+private val LocalLandscapeCompact = staticCompositionLocalOf { false }
+
+/** True where [PlayerActionRow] should spread its glyphs to the column's edges. */
+internal val LocalWideActionRow = staticCompositionLocalOf { false }
+
+/** Draws [content] at [scale] times its usual size; text keeps the user's font scale. */
+@Composable
+private fun LandscapeScaled(scale: Float, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(density.density * scale, density.fontScale),
+        content = content,
+    )
+}
+
+/**
  * Width of the full-bleed cover as a share of the window. Half the window is
  * exactly where the left column ends, whatever the window's width.
  */
@@ -139,6 +200,42 @@ private fun DrawScope.drawLandscapeCropped(image: ImageBitmap) {
     )
 }
 
+/** Blur bertahap di atas tepi cover/canvas full screen, mengikuti frame klip bila ada. */
+@Composable
+private fun LandscapeCoverSeam(
+    source: State<ImageBitmap?>,
+    clipFrame: () -> ImageBitmap?,
+    modifier: Modifier = Modifier,
+) {
+    val currentClipFrame by rememberUpdatedState(clipFrame)
+    BoxWithConstraints(modifier) {
+        val aspect = constraints.maxWidth.toFloat() / constraints.maxHeight.coerceAtLeast(1)
+        // Ganti lagu: wash lama dan baru dilebur; frame klip diperbarui di dalamnya.
+        Crossfade(targetState = source.value, animationSpec = tween(700), label = "landscapeWash") { cover ->
+            var wash by remember { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(cover, aspect) {
+                snapshotFlow { currentClipFrame() ?: cover }.collect { frame ->
+                    if (frame == null) return@collect
+                    val built = withContext(Dispatchers.Default) {
+                        AppleMotionEngines.current?.buildLandscapeWash(frame, aspect)
+                    }
+                    if (built != null) wash = built
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val image = wash ?: return@drawBehind
+                        val dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                        drawImage(image = image, dstSize = dstSize, filterQuality = FilterQuality.High)
+                        drawRect(brush = DITHER_BRUSH)
+                    },
+            )
+        }
+    }
+}
+
 /** Which of its three things the player's content column is showing. */
 internal enum class PlayerPane { Main, Lyrics, Queue }
 
@@ -155,12 +252,10 @@ private val LANDSCAPE_HANDLE_STRIP = 24.dp
  * The player in a landscape window — a tablet, or a phone on its side. See
  * [landscapePlayerAvailable].
  *
- * Two columns of equal width. The left one is the same in every state: the
- * sleeve, and under it the lyrics / output / queue row with the output name —
- * the controls for *which* of the three the right column shows. The right one
- * is that one thing: the credits and transport, the lyric sheet or the queue.
- * Nothing else is drawn twice and nothing moves between columns, so opening
- * the lyrics or the queue is only ever the right column's page being turned.
+ * Two columns of equal width. The left one is the sleeve alone. The right one
+ * shows the credits and transport, the lyric sheet or the queue, with the
+ * lyrics / output / queue row — the controls for *which* of the three — pinned
+ * under it in every state.
  *
  * Purely the arrangement. Every slot is built by [NowPlayingScreen], which is
  * where the state behind all of them lives — the same state the portrait
@@ -178,7 +273,7 @@ internal fun LandscapePlayerLayout(
     background: @Composable (Modifier) -> Unit,
     /** The sleeve; handed a modifier that already fixes its square size. */
     artwork: @Composable (Modifier) -> Unit,
-    /** The row under the sleeve, emitted into its column. */
+    /** The row at the foot of the right column. */
     actions: @Composable () -> Unit,
     /** Credits and transport. [compact] is a phone-height window. */
     mainPane: @Composable (compact: Boolean) -> Unit,
@@ -191,6 +286,12 @@ internal fun LandscapePlayerLayout(
      * backdrop. [artwork] is then handed that area rather than a square.
      */
     fullBleed: Boolean = false,
+    /** The sheet's drag handle; left out while the status bar is hidden. */
+    showHandle: Boolean = true,
+    /** Cover sumber sambungan blur Rockly Flow; null berarti tanpa sambungan. */
+    seamSource: State<ImageBitmap?>? = null,
+    /** Frame klip canvas terbaru; null berarti sambungan dibuat dari cover. */
+    seamClipFrame: () -> ImageBitmap? = { null },
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         background(Modifier.fillMaxSize())
@@ -202,6 +303,9 @@ internal fun LandscapePlayerLayout(
                     .fillMaxHeight()
                     .fillMaxWidth(LANDSCAPE_FULL_BLEED_WIDTH_FRACTION),
             )
+            if (seamSource != null) {
+                LandscapeCoverSeam(seamSource, seamClipFrame, Modifier.fillMaxSize())
+            }
         }
 
         BoxWithConstraints(
@@ -221,82 +325,144 @@ internal fun LandscapePlayerLayout(
                     .fillMaxSize()
                     .padding(
                         top = LANDSCAPE_HANDLE_STRIP,
-                        bottom = if (compact) 8.dp else 20.dp,
+                        end = if (compact) LANDSCAPE_END_INSET_COMPACT else 0.dp,
+                        bottom = if (compact) LANDSCAPE_BOTTOM_COMPACT else 20.dp,
                     ),
             ) {
+                // Left column: the sleeve only. A full-bleed cover is drawn
+                // behind the columns, so this just holds its half.
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        // Matches the bottom padding, so the sleeve is centred.
+                        .padding(top = if (compact) 12.dp else 0.dp)
+                        .padding(horizontal = gutter),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!fullBleed) {
+                        artwork(Modifier.size(minOf(maxWidth, maxHeight)))
+                    }
+                }
+
+                // Right column: the current pane, with the lyrics / output /
+                // queue row pinned under it.
+                var touches by remember { mutableIntStateOf(0) }
+                var actionsShown by remember { mutableStateOf(true) }
+                LaunchedEffect(pane, touches) {
+                    actionsShown = true
+                    if (pane == PlayerPane.Lyrics) {
+                        delay(LANDSCAPE_ACTIONS_HIDE_MS)
+                        actionsShown = false
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(horizontal = gutter),
+                        // Only watches: every touch still reaches its target.
+                        // Scroll menyembunyikan baris ikon; tap memunculkannya lagi.
+                        .pointerInput(pane) {
+                            awaitPointerEventScope {
+                                var startX = 0f
+                                var startY = 0f
+                                var scrolled = false
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull() ?: continue
+                                    when (event.type) {
+                                        PointerEventType.Press -> {
+                                            startX = change.position.x
+                                            startY = change.position.y
+                                            scrolled = false
+                                        }
+                                        PointerEventType.Move -> {
+                                            val dx = change.position.x - startX
+                                            val dy = change.position.y - startY
+                                            if (pane != PlayerPane.Main &&
+                                                kotlin.math.abs(dy) > viewConfiguration.touchSlop &&
+                                                kotlin.math.abs(dy) > kotlin.math.abs(dx)
+                                            ) {
+                                                scrolled = true
+                                                // Jari turun = scroll naik: tampilkan lagi.
+                                                actionsShown = dy > 0f
+                                                // Titik acuan baru, agar balik arah langsung terbaca.
+                                                startX = change.position.x
+                                                startY = change.position.y
+                                            }
+                                        }
+                                        // Di lirik, ini juga memulai ulang hitungan sembunyi otomatis.
+                                        PointerEventType.Release -> if (!scrolled || actionsShown) touches++
+                                    }
+                                }
+                            }
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // The sleeve is square and takes whichever of the two axes
-                    // runs out first once the row below has had its height —
-                    // the column's width on a big tablet, the height on
-                    // anything shorter. Measured here rather than estimated,
-                    // so the row under it can never be pushed off the bottom.
-                    if (fullBleed) {
-                        // The cover is drawn behind the columns; this only
-                        // keeps the row below at the foot of the column.
-                        Spacer(Modifier.weight(1f))
-                    } else {
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            artwork(Modifier.size(minOf(maxWidth, maxHeight)))
+                    AnimatedContent(
+                        targetState = pane,
+                        transitionSpec = {
+                            fadeIn(
+                                tween(
+                                    LANDSCAPE_PANE_FADE_IN_MS,
+                                    delayMillis = LANDSCAPE_PANE_FADE_IN_DELAY_MS,
+                                ),
+                            ) togetherWith fadeOut(tween(LANDSCAPE_PANE_FADE_OUT_MS))
+                        },
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        label = "landscapePane",
+                    ) { shown ->
+                        when (shown) {
+                            PlayerPane.Main -> Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = if (compact) LANDSCAPE_PANE_GUTTER_COMPACT else gutter),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                mainPane(compact)
+                            }
+                            // The lyric sheet and the queue both reach back across
+                            // [PLAYER_GUTTER] on their own (see
+                            // [bleedHorizontally]), so that is the padding they
+                            // get: their scroll areas then run exactly to the
+                            // column's edges.
+                            PlayerPane.Lyrics -> Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = if (compact) LANDSCAPE_PANE_GUTTER_COMPACT else PLAYER_GUTTER),
+                            ) {
+                                CompositionLocalProvider(LocalLandscapeCompact provides compact, content = lyricsPane)
+                            }
+                            PlayerPane.Queue -> Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = PLAYER_GUTTER),
+                            ) {
+                                queuePane()
+                            }
                         }
                     }
-                    Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
-                    actions()
-                }
 
-                AnimatedContent(
-                    targetState = pane,
-                    transitionSpec = {
-                        fadeIn(
-                            tween(
-                                LANDSCAPE_PANE_FADE_IN_MS,
-                                delayMillis = LANDSCAPE_PANE_FADE_IN_DELAY_MS,
-                            ),
-                        ) togetherWith fadeOut(tween(LANDSCAPE_PANE_FADE_OUT_MS))
-                    },
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    label = "landscapePane",
-                ) { shown ->
-                    when (shown) {
-                        PlayerPane.Main -> Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = gutter),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            mainPane(compact)
-                        }
-                        // The lyric sheet and the queue both reach back across
-                        // [PLAYER_GUTTER] on their own (see
-                        // [bleedHorizontally]), so that is the padding they
-                        // get: their scroll areas then run exactly to the
-                        // column's edges.
-                        PlayerPane.Lyrics -> Box(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = PLAYER_GUTTER),
-                        ) {
-                            lyricsPane()
-                        }
-                        PlayerPane.Queue -> Box(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = PLAYER_GUTTER),
-                        ) {
-                            queuePane()
+                    AnimatedVisibility(
+                        visible = actionsShown,
+                        enter = expandVertically(tween(300)) + slideInVertically(tween(300)) { it } + fadeIn(tween(300)),
+                        exit = shrinkVertically(tween(300)) + slideOutVertically(tween(300)) { it } + fadeOut(tween(200)),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Spacer(Modifier.height(if (compact) 4.dp else 16.dp))
+                            Box(
+                                Modifier
+                                    .padding(horizontal = if (compact) LANDSCAPE_PANE_GUTTER_COMPACT else gutter)
+                                    .widthIn(max = PLAYER_MAX_WIDTH)
+                                    .fillMaxWidth(),
+                            ) {
+                                CompositionLocalProvider(LocalWideActionRow provides true) {
+                                    LandscapeScaled(if (compact) LANDSCAPE_ACTIONS_SCALE else 1f, actions)
+                                }
+                            }
                         }
                     }
                 }
@@ -304,16 +470,18 @@ internal fun LandscapePlayerLayout(
 
             // The sheet closes from a downward drag anywhere nothing else
             // claims, as it does in portrait; this is only the promise.
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = 8.dp)
-                    .width(38.dp)
-                    .height(5.dp)
-                    .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(LocalPlayerTint.current.copy(alpha = 0.70f)),
-            )
+            if (showHandle) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = 8.dp)
+                        .width(38.dp)
+                        .height(5.dp)
+                        .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(LocalPlayerTint.current.copy(alpha = 0.70f)),
+                )
+            }
         }
     }
 }
@@ -360,8 +528,12 @@ internal fun LandscapeArtwork(
     sleeveShape: () -> Shape = { LandscapeArtShape },
     /** How much of the sleeve's shadow is cast, 1 at rest. */
     shadowFraction: () -> Float = { 1f },
-    /** Full-bleed cover: dissolves its right edge into the backdrop and darkens its foot for the row over it. */
+    /** Full-bleed cover: dissolves its right edge into the backdrop. */
     fadeRightEdge: Boolean = false,
+    /** Sambungan blur yang menutup tepi kanan, jadi cover tidak perlu dipudarkan. */
+    blurSeam: Boolean = false,
+    /** Menerima frame klip berkala untuk sambungan blur. */
+    onClipFrame: ((ImageBitmap) -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val casts = artLoaded || canvasRendered ||
@@ -385,7 +557,7 @@ internal fun LandscapeArtwork(
                 .graphicsLayer {
                     shape = sleeveShape()
                     clip = true
-                    compositingStrategy = if (fadeRightEdge) {
+                    compositingStrategy = if (fadeRightEdge && !blurSeam) {
                         CompositingStrategy.Offscreen
                     } else {
                         CompositingStrategy.Auto
@@ -395,25 +567,19 @@ internal fun LandscapeArtwork(
                     if (fadeRightEdge) {
                         Modifier.drawWithContent {
                             drawContent()
-                            // Foot scrim, so the row over the cover stays legible.
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)),
-                                    startY = size.height * 0.6f,
-                                    endY = size.height,
-                                ),
-                            )
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colorStops = Array(FADE_CURVE_STOPS + 1) { i ->
-                                        val t = i / FADE_CURVE_STOPS.toFloat()
-                                        t to Color.Black.copy(alpha = 1f - smootherStep(t))
-                                    },
-                                    startX = size.width * LANDSCAPE_FULL_BLEED_FADE_START,
-                                    endX = size.width,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
+                            if (!blurSeam) {
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colorStops = Array(FADE_CURVE_STOPS + 1) { i ->
+                                            val t = i / FADE_CURVE_STOPS.toFloat()
+                                            t to Color.Black.copy(alpha = 1f - smootherStep(t))
+                                        },
+                                        startX = size.width * LANDSCAPE_FULL_BLEED_FADE_START,
+                                        endX = size.width,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
                         }
                     } else {
                         Modifier
@@ -593,6 +759,10 @@ internal fun LandscapeArtwork(
                     onResumed = onResumed,
                     onRenderedChanged = onCanvasRenderedChange,
                     frameGrab = frameGrab,
+                    onFrameCaptured = onClipFrame ?: {},
+                    // Di bawah 50 ms memakai jalur PixelCopy: disalin tiap ada frame video baru.
+                    refreshFrameEveryMs = if (onClipFrame != null && isPlaying) 16L else null,
+                    frameCapturePx = if (onClipFrame != null) 256 else 0,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -644,7 +814,14 @@ internal fun LandscapeMainPane(
         lyricStrip?.invoke()
         scrubber()
         Spacer(Modifier.height(if (compact) 0.dp else 8.dp))
-        transport()
+        if (compact) {
+            // Pulls previous and next in towards play.
+            Box(Modifier.padding(horizontal = 24.dp)) {
+                LandscapeScaled(LANDSCAPE_TRANSPORT_SCALE, transport)
+            }
+        } else {
+            transport()
+        }
         if (volume != null) {
             Spacer(Modifier.height(if (compact) 0.dp else 12.dp))
             volume()
@@ -688,13 +865,19 @@ internal fun LandscapeCredits(
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     onOverflowChange = { titleOverflowing = it },
-                    // Before the title, in the artist line's colour.
-                    leading = if (song.isExplicit == true) {
+                    // After the title, in the artist line's colour; it travels with a crawling title.
+                    badge = if (song.isExplicit == true) {
                         { ExplicitBadge(artistColor) }
                     } else {
                         null
                     },
-                    modifier = Modifier.opensPage(song.albumId, onOpenAlbum),
+                    badgeWidth = com.music.zenith.ui.components.explicitBadgeSide(),
+                    modifier = Modifier.opensArtistPopup(
+                        credit = remember(song.artist, song.artists, song.artistId) {
+                            artistCredits(song.artist, song.artists, song.artistId).firstOrNull()
+                        },
+                        onOpenArtist = onOpenArtist,
+                    ),
                 )
                 Spacer(Modifier.height(2.dp))
                 ArtistCreditsMarquee(
@@ -703,11 +886,12 @@ internal fun LandscapeCredits(
                         artistCredits(song.artist, song.artists, song.artistId)
                     },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.W500),
-                    color = artistColor,
+                    color = Color.White.copy(alpha = 0.45f),
                     // A title that's also scrolling gets to go first — starting
                     // together reads as clutter, so the artist waits a beat.
                     startDelayMillis = if (titleOverflowing) MARQUEE_ARTIST_STAGGER_MS else 0L,
                     onOpenArtist = onOpenArtist,
+                    modifier = Modifier.plusLighter(),
                 )
             }
         }
@@ -715,7 +899,7 @@ internal fun LandscapeCredits(
         // Same gate as the portrait player's: no account to like against for a
         // guest — but a local file or a finished download is liked on the
         // device, which needs none.
-        if (signedIn || song.localUri != null) {
+        if ((signedIn || song.localUri != null) && !song.videoId.startsWith("radio:")) {
             val liked = likeStatus == LikeStatus.LIKE
             CircleGlyph(
                 icon = if (liked) ZenithIcons.StarFilled else ZenithIcons.Star,
@@ -740,85 +924,103 @@ internal fun LandscapeCredits(
 
 /**
  * The landscape player's right column with the lyrics open: the sheet, and
- * under it the romanize / source / translate bar.
+ * under it the romanize / translate bar.
  *
- * The bar is where the portrait player's status line and its two floating
- * toggles went. There the line sits over the scrubber and the toggles float
- * over the foot of the words; here there is no scrubber beside the lyrics, and
- * the bar gives all three a place of their own that costs the sheet no lines.
+ * The bar is where the portrait player's two floating toggles went. The
+ * provider credit is not here: as in portrait, it closes the lyrics themselves.
  */
 @Composable
 internal fun LandscapeLyricsPane(
     hasLyrics: Boolean,
     /** Shown in place of the sheet while there are no lines to draw. */
     placeholder: String,
-    status: String,
-    onStatusClick: () -> Unit,
     /** Whether lines are being picked, which is what the bar stands in for. */
     picking: Boolean = false,
     /** The pick bar itself, drawn in place of the row below. */
     pickBar: @Composable () -> Unit = {},
-    romanizationToggle: @Composable () -> Unit,
-    translationToggle: @Composable () -> Unit,
+    /** Title, artist, like and more, above the lines. */
+    header: @Composable () -> Unit,
+    /** The translate / romanize / provider button, over the sheet's corner. */
+    menuButton: @Composable () -> Unit,
     /** Digambar di atas seluruh pane, untuk popover menu globe. */
     overlay: @Composable () -> Unit = {},
     modifier: Modifier = Modifier,
     panel: @Composable (Modifier) -> Unit,
 ) {
+    val compact = LocalLandscapeCompact.current
     Box(modifier = modifier.fillMaxSize()) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            if (hasLyrics) {
-                panel(Modifier.fillMaxSize())
-            } else {
-                // Held at a fixed line rather than through
-                // [LyricsUnavailableLine] or [LyricsLoadingLine]: those fade
-                // out after a few seconds, which here would leave the whole
-                // column blank for as long as the track keeps playing.
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White.copy(alpha = 0.6f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center),
-                )
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Hanya digeser secara visual: area lirik tetap, jadi jaraknya ke header melebar.
+            Box(Modifier.offset(y = if (compact) (-12).dp else (-8).dp)) {
+                LandscapeScaled(if (compact) LANDSCAPE_HEADER_SCALE else 1f, header)
             }
-        }
-        // While a pick is open the row below gives way to the bar: the two
-        // toggles in it would redraw the very lines the pick is indexing, and
-        // the status line is the one thing the bar's own Cancel and Share sit
-        // where.
-        if (picking) {
-            Box(Modifier.fillMaxWidth()) { pickBar() }
-        } else {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Fixed slots either side whether or not the toggles are drawn, so
-            // the status line stays centred as lyrics arrive.
-            Box(Modifier.size(34.dp)) { if (hasLyrics) romanizationToggle() }
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth(),
             ) {
-                LyricsStatusWithChange(
-                    status = status,
-                    onStatusClick = onStatusClick,
-                )
+                if (hasLyrics) {
+                    LandscapeScaled(if (compact) LANDSCAPE_LYRICS_SCALE else 1f) {
+                        CompositionLocalProvider(LocalLyricsTopFade provides 64.dp) {
+                            panel(Modifier.fillMaxSize())
+                        }
+                    }
+                    if (!picking) {
+                        Box(Modifier.align(Alignment.BottomEnd)) { menuButton() }
+                    }
+                } else {
+                    // Held at a fixed line rather than through
+                    // [LyricsUnavailableLine] or [LyricsLoadingLine]: those fade
+                    // out after a few seconds, which here would leave the whole
+                    // column blank for as long as the track keeps playing.
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White.copy(alpha = 0.6f),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             }
-            Box(Modifier.size(34.dp)) { if (hasLyrics) translationToggle() }
+            if (picking) {
+                Box(Modifier.fillMaxWidth()) { pickBar() }
+            }
         }
-        }
+        overlay()
     }
-    overlay()
+}
+
+/** One disc for translate, romanize and the lyrics provider. */
+@Composable
+internal fun LandscapeLyricsMenuButton(
+    menu: LyricsGlobeMenu,
+    loading: Boolean,
+    active: Boolean,
+    hazeState: HazeState,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val compact = LocalLandscapeCompact.current
+    Box(
+        modifier = Modifier
+            .size(if (compact) 32.dp else 40.dp)
+            .onGloballyPositioned { menu.anchor = it.boundsInWindow() }
+            .lyricsGlassDisc(active = active || menu.open, interaction = interaction, hazeState = hazeState)
+            .clickable(interactionSource = interaction, indication = null) { menu.open = !menu.open },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) {
+            CircularProgressIndicator(
+                Modifier.size(if (compact) 16.dp else 18.dp),
+                color = Color.White,
+                strokeWidth = 1.7.dp,
+            )
+        } else {
+            Icon(
+                imageVector = ZenithIcons.Translate,
+                contentDescription = stringResource(Res.string.translate_lyrics),
+                tint = Color.White,
+                modifier = Modifier.size(if (compact) 18.dp else 22.dp),
+            )
+        }
     }
 }

@@ -106,6 +106,33 @@ class MediaTaggerTest {
         assertTrue(tagged.indexOfBytes(cover) >= 0)
     }
 
+    /**
+     * [MediaTagger] streams a progressive M4A by tagging its `moov` alone, so
+     * that has to produce exactly the bytes the whole-file tagger puts there.
+     */
+    @Test
+    fun `a moov tagged on its own matches the same file tagged whole`() {
+        val mdatPayload = ByteArray(24) { (it + 1).toByte() }
+        val (original, _, ftypSize) = buildFakeMp4(mdatPayload)
+        val moovEnd = original.size - (8 + mdatPayload.size)
+        val moov = original.copyOfRange(ftypSize, moovEnd)
+        val cover = byteArrayOf(9, 8, 7, 6, 5)
+
+        val whole = Mp4Tagger.tag(original, "T", "A", "B", null, cover, coverIsPng = false)
+        val streamed = Mp4Tagger.tagMoov(moov, moovEnd.toLong(), "T", "A", "B", null, cover, coverIsPng = false)
+
+        assertNotNull(streamed)
+        assertArrayEquals(
+            original.copyOfRange(0, ftypSize) + streamed!! + original.copyOfRange(moovEnd, original.size),
+            whole,
+        )
+    }
+
+    @Test
+    fun `a moov with nothing worth writing is left to the caller`() {
+        assertNull(Mp4Tagger.tagMoov(box("moov", ByteArray(0)), 8L, "", "", null, null, null, false))
+    }
+
     @Test
     fun `mp4 tagging is a no-op without a moov box`() {
         val bytes = box("ftyp", ByteArray(8)) + box("mdat", ByteArray(16))

@@ -114,14 +114,6 @@ object LastFM {
             )
         }
 
-    suspend fun getSession(token: String) =
-        runCatching {
-            postAndDecode<Authentication>(
-                method = "auth.getSession",
-                extra = mapOf("token" to token),
-            )
-        }
-
     suspend fun getMobileSession(
         username: String,
         password: String,

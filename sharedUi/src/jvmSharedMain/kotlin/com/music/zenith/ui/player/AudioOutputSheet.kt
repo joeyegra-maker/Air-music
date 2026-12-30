@@ -43,7 +43,6 @@ import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Earbuds
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -67,12 +66,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.zenith.sharedui.resources.*
+import com.music.zenith.ui.components.popupInk
 import com.music.zenith.ui.haptics.Haptic
 import com.music.zenith.ui.haptics.rememberHaptics
 import dev.chrisbanes.haze.HazeState
@@ -123,13 +124,13 @@ internal fun AudioOutputSheet(
         menuJelly = true,
     ) {
         NowPlayingInfo(song = song, artworkUrl = artworkUrl)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(16.dp))
         val volumeInPill = outputs.any { it.isActive }
         // The playing output is the lit pill and carries the volume itself;
         // the rest sit flat beside it.
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             outputs.sortedByDescending { it.isActive }.forEach { device ->
                 if (device.isActive) {
@@ -187,15 +188,7 @@ internal fun AudioOutputSheet(
             VolumeRow(routeKey = outputs)
         }
 
-        Spacer(Modifier.height(12.dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp)
-                .height(0.5.dp)
-                .background(Color.White.copy(alpha = 0.10f)),
-        )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         AudioPipelineRow(onClick = onOpenPipeline)
     }
 }
@@ -215,7 +208,8 @@ private fun AudioPipelineRow(onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(CircleShape)
+            .clip(OUTPUT_CARD_SHAPE)
+            .background(OUTPUT_CARD_FILL)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -223,28 +217,27 @@ private fun AudioPipelineRow(onClick: () -> Unit) {
                 haptics.play(Haptic.Select)
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = Icons.Rounded.GraphicEq,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(14.dp))
+        OutputIconTile(icon = Icons.Rounded.GraphicEq, ink = popupInk())
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = stringResource(Res.string.audio_pipeline),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                color = Color.White.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    letterSpacing = (-0.2).sp,
+                ),
+                color = popupInk(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.5f),
+                color = popupInk().copy(alpha = 0.5f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -252,7 +245,7 @@ private fun AudioPipelineRow(onClick: () -> Unit) {
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.35f),
+            tint = popupInk().copy(alpha = 0.35f),
             modifier = Modifier.size(20.dp),
         )
     }
@@ -260,6 +253,32 @@ private fun AudioPipelineRow(onClick: () -> Unit) {
 
 /** Dark ink for text and glyphs on the lit (white) pill. */
 private val OUTPUT_INK = Color(0xFF1C1C1E)
+
+/** Bentuk kartu iOS 26 untuk setiap baris: pill besar dengan sudut lembut. */
+private val OUTPUT_CARD_SHAPE = RoundedCornerShape(24.dp)
+
+/** Isi kartu kaca tipis di atas frost popup. */
+private val OUTPUT_CARD_FILL: Color
+    @Composable get() = popupInk().copy(alpha = 0.10f)
+
+/** Ikon di dalam lingkaran kaca kecil, seperti baris Settings iOS 26. */
+@Composable
+private fun OutputIconTile(icon: ImageVector, ink: Color, active: Boolean = false) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(if (active) ink.copy(alpha = 0.10f) else popupInk().copy(alpha = 0.12f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ink.copy(alpha = if (active) 1f else 0.92f),
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
 
 /** The song that is playing: its cover, title and artist, above the outputs. */
 @Composable
@@ -272,9 +291,9 @@ private fun NowPlayingInfo(song: Song, artworkUrl: String?) {
     ) {
         Box(
             Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color.White.copy(alpha = 0.12f)),
+                .size(56.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(popupInk().copy(alpha = 0.12f)),
         ) {
             AsyncImage(
                 model = artworkUrl,
@@ -287,16 +306,16 @@ private fun NowPlayingInfo(song: Song, artworkUrl: String?) {
         Column(Modifier.weight(1f)) {
             Text(
                 text = song.title,
-                color = Color.White,
-                fontSize = 15.sp,
+                color = popupInk(),
+                fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = song.artist,
-                color = Color.White.copy(alpha = 0.55f),
-                fontSize = 13.sp,
+                color = popupInk().copy(alpha = 0.60f),
+                fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -336,8 +355,8 @@ private fun ActiveVolumePill(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(CircleShape)
+            .height(56.dp)
+            .clip(OUTPUT_CARD_SHAPE)
             .onSizeChanged { pillWidth = it.width.toFloat() }
             .pointerInput(system) {
                 detectHorizontalDragGestures(
@@ -356,9 +375,9 @@ private fun ActiveVolumePill(
         Box(
             Modifier
                 .matchParentSize()
-                .background(Color.White.copy(alpha = 0.16f)),
+                .background(popupInk().copy(alpha = 0.16f)),
         ) {
-            VolumePillContent(icon = icon, title = title, level = level, ink = Color.White)
+            VolumePillContent(icon = icon, title = title, level = level, ink = popupInk())
         }
         Box(
             Modifier
@@ -465,18 +484,18 @@ private fun OutputItem(
     val fill by animateColorAsState(
         targetValue = when {
             active -> Color.White
-            pressed -> Color.White.copy(alpha = 0.08f)
-            else -> Color.Transparent
+            pressed -> popupInk().copy(alpha = 0.18f)
+            else -> OUTPUT_CARD_FILL
         },
         animationSpec = tween(160),
         label = "outputItemFill",
     )
-    val ink = if (active) OUTPUT_INK else Color.White
+    val ink = if (active) OUTPUT_INK else popupInk()
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(CircleShape)
+            .clip(OUTPUT_CARD_SHAPE)
             .background(fill)
             .clickable(
                 interactionSource = interaction,
@@ -486,17 +505,12 @@ private fun OutputItem(
                 haptics.play(Haptic.Select)
                 onClick()
             }
-            .heightIn(min = 54.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = ink.copy(alpha = if (active) 1f else 0.72f),
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(14.dp))
+        OutputIconTile(icon = icon, ink = ink, active = active)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -580,7 +594,7 @@ private fun VolumeRow(routeKey: Any) {
         Icon(
             imageVector = if (level > 0f) Icons.AutoMirrored.Rounded.VolumeDown else Icons.AutoMirrored.Rounded.VolumeOff,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.55f),
+            tint = popupInk().copy(alpha = 0.55f),
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(12.dp))
@@ -594,25 +608,29 @@ private fun VolumeRow(routeKey: Any) {
             onValueChangeFinished = { dragging = false },
             idleHeight = 6.dp,
             activeHeight = 10.dp,
+            activeColor = popupInk().copy(alpha = 0.33f),
+            inactiveColor = popupInk().copy(alpha = 0.18f),
+            pressedActiveColor = popupInk().copy(alpha = 0.94f),
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(12.dp))
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.55f),
+            tint = popupInk().copy(alpha = 0.55f),
             modifier = Modifier.size(20.dp),
         )
     }
 }
 
+@Composable
 private fun iconFor(device: AudioOutputDevice): ImageVector = when (device.kind) {
     AudioOutputKind.PHONE -> Icons.Rounded.PhoneAndroid
     AudioOutputKind.WIRED -> Icons.Rounded.Headphones
     AudioOutputKind.USB -> Icons.Rounded.Usb
     // The same reading the output pill draws — see AudioOutputDevice.form.
     AudioOutputKind.BLUETOOTH -> when (device.form) {
-        BluetoothForm.BUDS -> Icons.Rounded.Earbuds
+        BluetoothForm.BUDS -> vectorResource(Res.drawable.ic_output_buds)
         BluetoothForm.HEADPHONES -> Icons.Rounded.Headphones
         BluetoothForm.SPEAKER -> Icons.Rounded.Speaker
         BluetoothForm.CAR -> Icons.Rounded.DirectionsCar

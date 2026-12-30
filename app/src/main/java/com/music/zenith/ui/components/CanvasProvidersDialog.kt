@@ -7,7 +7,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -59,7 +58,8 @@ fun CanvasProvidersDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val savedOrder by AppSettings.canvasProviderOrder.collectAsStateWithLifecycle()
+    val savedOrder by AppSettings.canvasProviderFullOrder.collectAsStateWithLifecycle()
+    val disabled by AppSettings.canvasDisabledProviders.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(ALERT_CORNER)
     val motion = rememberMacOSPopupState(onClosed = onDismiss)
     BackHandler { motion.requestClose() }
@@ -123,6 +123,8 @@ fun CanvasProvidersDialog(
                     ReorderableProviderList(
                         order = savedOrder.filter { it != CanvasProvider.VIVI },
                         onReorder = AppSettings::setCanvasProviderOrder,
+                        disabled = disabled,
+                        onToggle = { AppSettings.setCanvasProviderEnabled(it, enabled = it in disabled) },
                     )
 
                     AlertRule()
@@ -149,6 +151,8 @@ fun CanvasProvidersDialog(
 private fun ReorderableProviderList(
     order: List<CanvasProvider>,
     onReorder: (List<CanvasProvider>) -> Unit,
+    disabled: Set<CanvasProvider>,
+    onToggle: (CanvasProvider) -> Unit,
 ) {
     var liveOrder by remember(order) { mutableStateOf(order) }
     var dragged by remember { mutableStateOf<CanvasProvider?>(null) }
@@ -202,10 +206,18 @@ private fun ReorderableProviderList(
                         },
                 ) {
                     AlertRule()
+                    val enabled = provider !in disabled
+                    val locked = provider == CanvasProvider.ZENITH
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = ACTION_HEIGHT)
+                            .clickable(
+                                enabled = !locked,
+                                indication = null,
+                                interactionSource = remember { MutableInteractionSource() },
+                                onClick = { onToggle(provider) },
+                            )
                             .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -254,11 +266,20 @@ private fun ReorderableProviderList(
                             text = provider.label,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.35f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Box(Modifier.padding(start = 10.dp).size(20.dp)) {
+                            if (enabled) {
+                                Icon(
+                                    imageVector = SfIcons.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = if (locked) 0.4f else 1f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

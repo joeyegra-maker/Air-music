@@ -174,6 +174,9 @@ private fun MixCoverCard(
 
 /** "Chill Mix" -> ("Chill", "Mix"); "My Mix 1" -> ("My Mix", "1"); lainnya apa adanya. */
 fun splitMixTitle(title: String): Pair<String, String?> {
+    // Apple Music: "New Music" dan "Heavy Rotation" tidak memakai kata "Mix" (juga untuk judul lama yang tersimpan).
+    if (title.trim().equals("New Music Mix", ignoreCase = true)) return "New Music" to null
+    if (title.trim().equals("Heavy Rotation Mix", ignoreCase = true)) return "Heavy Rotation" to null
     val words = title.trim().split(' ').filter { it.isNotEmpty() }
     if (words.size >= 2) {
         val last = words.last()
@@ -185,6 +188,7 @@ fun splitMixTitle(title: String): Pair<String, String?> {
 }
 
 private val PinkMix = listOf(Color(0xFFFF0055), Color(0xFFF00035), Color(0xFFFF696F), Color(0xFFFF9B91), Color(0xFFFFB0B8))
+private val GoldMix = listOf(Color(0xFFB8740F), Color(0xFFD98A1F), Color(0xFFF2D27A), Color(0xFF8A3B0C), Color(0xFFFFC857))
 private val PurpleMix = listOf(Color(0xFF5B1FD1), Color(0xFF8E2DE2), Color(0xFFB65CFF), Color(0xFF3A1C71), Color(0xFFD27BFF))
 private val TealMix = listOf(Color(0xFF1E5AA8), Color(0xFF2BB3B1), Color(0xFF4FD1B5), Color(0xFF3A8DDE), Color(0xFF8FE3E0))
 private val IndigoMix = listOf(Color(0xFF0A1FD6), Color(0xFF2F6BFF), Color(0xFF5FA8FF), Color(0xFF1A1F8F), Color(0xFF8FC3FF))
@@ -202,6 +206,8 @@ fun mixKeyColors(title: String): com.music.zenith.ui.theme.ArtworkKeyColors {
 fun mixPalette(title: String): List<Color> {
     val t = title.lowercase()
     return when {
+        "heavy rotation" in t -> GoldMix
+        "essentials" in t -> PurpleMix
         "supermix" in t || "new release" in t || "new music" in t -> PinkMix
         "discover" in t || "favorite" in t -> PurpleMix
         "chill" in t -> TealMix

@@ -1155,10 +1155,10 @@ fun DownloadedBadge(videoId: String, tint: Color, modifier: Modifier = Modifier)
     if (videoId !in AppUi.host.downloadedIds()) return
     Spacer(Modifier.width(8.dp))
     Icon(
-        Icons.Rounded.DownloadDone,
+        ZenithIcons.DownloadedCircle,
         contentDescription = stringResource(Res.string.downloaded),
         tint = tint,
-        modifier = modifier.size(16.dp),
+        modifier = modifier.size(18.dp),
     )
 }
 

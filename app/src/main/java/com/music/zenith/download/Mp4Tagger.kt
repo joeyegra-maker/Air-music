@@ -55,6 +55,55 @@ object Mp4Tagger {
         /** The A2 form, kept beside [lyrics] rather than instead of it — see [freeformItem]. */
         wordLyrics: String? = null,
     ): ByteArray {
+        val items = itemsOf(title, artist, album, lyrics, cover, coverIsPng, wordLyrics)
+        if (items.isEmpty()) return bytes
+
+        val moov = runCatching {
+            parseBoxes(bytes, 0, bytes.size).firstOrNull { it.type == "moov" }
+        }.getOrNull() ?: return bytes
+
+        return runCatching {
+            insert(bytes, moov, udtaAtom(metaAtom(ilstAtom(items))))
+        }.getOrDefault(bytes)
+    }
+
+    /**
+     * The tags of [tag] for a `moov` read on its own, for a file rewritten as a
+     * stream: [moov] is the whole box, and [moovEnd] is how far into the file it
+     * ends, which is where the offsets that must move start. Returns the grown
+     * box with every `stco`/`co64` entry at or past [moovEnd] bumped, or null
+     * when there is nothing to write or the box is not what it claims to be.
+     */
+    internal fun tagMoov(
+        moov: ByteArray,
+        moovEnd: Long,
+        title: String,
+        artist: String,
+        album: String?,
+        lyrics: String?,
+        cover: ByteArray?,
+        coverIsPng: Boolean,
+        wordLyrics: String? = null,
+    ): ByteArray? {
+        val items = itemsOf(title, artist, album, lyrics, cover, coverIsPng, wordLyrics)
+        if (items.isEmpty() || moovEnd > Int.MAX_VALUE) return null
+        return runCatching {
+            val box = parseBoxes(moov, 0, moov.size).singleOrNull()
+                ?.takeIf { it.type == "moov" && it.end == moov.size }
+                ?: return null
+            insert(moov, box, udtaAtom(metaAtom(ilstAtom(items))), moovEnd.toInt())
+        }.getOrNull()
+    }
+
+    private fun itemsOf(
+        title: String,
+        artist: String,
+        album: String?,
+        lyrics: String?,
+        cover: ByteArray?,
+        coverIsPng: Boolean,
+        wordLyrics: String?,
+    ): List<ByteArray> {
         val items = mutableListOf<ByteArray>()
         // © is iTunes's own "copyright" prefix for the four text atoms
         // below — not a copyright mark here, just the byte their readers key on.
@@ -69,18 +118,14 @@ object Mp4Tagger {
         if (!lyrics.isNullOrBlank()) items += textItem("©lyr", lyrics)
         if (!wordLyrics.isNullOrBlank()) items += freeformItem(WORD_LYRICS_FIELD, wordLyrics)
         if (cover != null && cover.isNotEmpty()) items += coverItem(cover, coverIsPng)
-        if (items.isEmpty()) return bytes
-
-        val moov = runCatching {
-            parseBoxes(bytes, 0, bytes.size).firstOrNull { it.type == "moov" }
-        }.getOrNull() ?: return bytes
-
-        return runCatching {
-            insert(bytes, moov, udtaAtom(metaAtom(ilstAtom(items))))
-        }.getOrDefault(bytes)
+        return items
     }
 
-    private fun insert(bytes: ByteArray, moov: BoxRef, udta: ByteArray): ByteArray {
+    /**
+     * [threshold] is the file position offsets are compared against: the end of
+     * [moov] when [bytes] is the whole file, further on when it is only the box.
+     */
+    private fun insert(bytes: ByteArray, moov: BoxRef, udta: ByteArray, threshold: Int = moov.end): ByteArray {
         val insertAt = moov.end
         val delta = udta.size
 
@@ -100,8 +145,8 @@ object Mp4Tagger {
         collectOffsetBoxes(bytes, moov, offsetBoxes)
         offsetBoxes.forEach { box ->
             when (box.type) {
-                "stco" -> patchStco(prefix, box, insertAt, delta)
-                "co64" -> patchCo64(prefix, box, insertAt, delta)
+                "stco" -> patchStco(prefix, box, threshold, delta)
+                "co64" -> patchCo64(prefix, box, threshold, delta)
             }
         }
 

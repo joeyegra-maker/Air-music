@@ -106,21 +106,7 @@ intensitas blur/glow, ambang batas perilaku, URL/server, dan teks apa pun.
 - Efek GPU berat (lens, blur besar, shader) hanya bila setelannya aktif.
 - Uji di perangkat spek rendah atau dengan setelan `lowRam` saat memungkinkan.
 
-## 8. Format perubahan kode
-
-Semua patch memakai format Find & Replace dalam **satu blok kode berformat
-text**. Semua perubahan dari semua file digabung dalam blok yang sama.
-
-- Baris pertama berisi direktif judul singkat (`:title`).
-- Edit file memakai `:file`, lalu `:find` ... `:end_find`, lalu `:replace` ...
-  `:end_replace`.
-- `:find` harus cocok persis dengan isi file, tanpa placeholder atau kode palsu.
-- Find terlalu panjang: pakai 5 baris awal, `:skip` di barisnya sendiri, lalu
-  5 baris akhir.
-- File baru memakai `:new_file`, folder baru `:new_folder`, hapus file `:hapus`.
-- Jangan kirim seluruh file; hanya bagian yang berubah. Pertahankan indentasi.
-
-## 9. Checklist sebelum selesai
+## 8. Checklist sebelum selesai
 
 - [ ] Memakai komponen yang sudah ada; komponen baru hanya bila benar-benar perlu
 - [ ] Warna, tipografi, dan jarak dari tema dan konstanta app
@@ -130,4 +116,15 @@ text**. Semua perubahan dari semua file digabung dalam blok yang sama.
 - [ ] String ada di `values` dan `values-id`, teks singkat
 - [ ] Menghormati `reduceDynamicBlur`, `reduceAnimation`, dan fallback kaca
 - [ ] Tidak ada rekomposisi per frame yang tidak perlu
-- [ ] Patch dalam satu blok format Find & Replace
+- [ ] Patch yang menyentuh `private/` sudah diberi pemberitahuan (bagian 9)
+
+## 9. Modul privat (`private/applemusicblur`)
+
+Modul ini adalah submodule git dengan repo privat sendiri.
+
+Aturan untuk AI:
+
+- Jika patch mengubah, menambah, atau menghapus file di `private/`, AI WAJIB
+  memberi tahu di awal balasan, di luar blok patch:
+  `⚠️ Patch ini mengubah modul privat (private/applemusicblur).`
+- Jika patch tidak menyentuh `private/`, jangan beri pemberitahuan apa pun.

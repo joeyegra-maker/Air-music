@@ -104,7 +104,23 @@ object CanvasRepository {
                     }
                 },
             ) { it.matches(title, artist, album) }
+                // Hanya bila semua provider gagal per lagu: pakai klip community
+                // milik lagu lain di album yang sama.
+                ?: communityAlbumFallback(order, artist, album)
         }
+    }
+
+    /** Klip community album sebagai cadangan terakhir; hanya bila provider Zenith aktif. */
+    private fun communityAlbumFallback(
+        order: List<CanvasProvider>,
+        artist: String,
+        album: String?,
+    ): CanvasArtwork? {
+        if (album.isNullOrBlank() || CanvasProvider.ZENITH !in order) return null
+        return runCatching { CommunityCanvas.searchAlbumFallback(album, artist) }
+            .onFailure { Log.d(TAG, "album fallback failed: ${it.message}") }
+            .getOrNull()
+            ?.copy(provider = CanvasProvider.ZENITH)
     }
 
     /**
@@ -114,6 +130,7 @@ object CanvasRepository {
      * reopening the player on a track resolved a minute ago should not go
      * through the settling delay again to arrive back at the same clip.
      */
+    @OptIn(UnstableApi::class)
     fun cached(song: Song): CanvasArtwork? {
         val key = cacheKey(
             base = "song|${song.videoId}",
@@ -122,8 +139,11 @@ object CanvasRepository {
         synchronized(cache) { cache[key]?.artwork }?.let { return it }
         // Offline (no active network) the lookup cannot run at all, so the
         // clip already worked out in an earlier session is the only answer.
-        if (AppSettings.meteredConnection.value != null) return null
-        return CanvasIndex.get(key)
+        val saved = CanvasIndex.get(key)
+        if (AppSettings.meteredConnection.value == null) return saved
+        // Online: klip yang sudah utuh di disk langsung dijawab dari indeks,
+        // tanpa menunggu pencarian ke provider.
+        return saved?.takeIf { CanvasCache.isCached(it) }
     }
 
     /**
@@ -195,6 +215,7 @@ object CanvasRepository {
     // The on-disk index is keyed on the full key (order included), so a clip
     // found under another provider order is never reused as a fallback.
 
+    @OptIn(UnstableApi::class)
     private suspend fun resolve(
         key: String,
         withAlbum: Boolean,
@@ -204,6 +225,13 @@ object CanvasRepository {
             cache[key]?.let { if (it.reusable(withAlbum)) return@withLock it.artwork }
         }
         val saved = CanvasIndex.get(key)
+        // Klip yang sudah utuh di disk dipakai apa adanya: tanpa tanya provider lagi
+        // (lebih cepat, hemat kuota, tidak ada pergantian klip di tengah putar).
+        // Untuk cari ulang, forget(song) menghapus indeks dan klipnya.
+        if (saved != null && CanvasCache.isCached(saved)) {
+            synchronized(cache) { cache[key] = Entry(saved, withAlbum) }
+            return@withLock saved
+        }
         // Offline there is nothing to ask. Answer from the on-disk index and
         // do not remember a miss: it would outlive the outage and keep the
         // canvas off after the network is back.

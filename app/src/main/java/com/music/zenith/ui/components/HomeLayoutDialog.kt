@@ -48,6 +48,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.zenith.R
 import com.music.zenith.data.YtMusicRepository
+import com.music.zenith.data.model.HOME_SLOT_MADE_FOR_YOU
 import com.music.zenith.data.model.HOME_SLOT_MOODS
 import com.music.zenith.data.model.HOME_SLOT_TOP_PICKS
 import com.music.zenith.data.model.LIBRARY_SLOT_LINKS
@@ -86,6 +87,7 @@ fun HomeLayoutDialog(
     val layout by AppSettings.homeLayout.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(ALERT_CORNER)
     val motion = rememberMacOSPopupState(onClosed = onDismiss)
+    val jelly = rememberJellyMenuTouch()
 
     // 0 = Home, 1 = Library.
     var tab by remember { mutableIntStateOf(0) }
@@ -175,6 +177,9 @@ fun HomeLayoutDialog(
             modifier = Modifier
                 .width(ALERT_WIDTH)
                 .macOSPopupMotion(motion)
+                .jellyPopIn(animateIn = false)
+                .iosMenuJelly(jelly, 0.5f, 0.5f)
+                .iosMenuTouchHost(jelly, androidx.compose.ui.graphics.Color.Transparent, swallowDrag = false)
                 .clip(shape)
                 .alertSurface(hazeState, frosted = true, shape = shape)
                 .clickable(
@@ -263,9 +268,11 @@ fun HomeLayoutDialog(
                 emphasised = false,
                 onClick = {
                     if (tab == 1) {
-                        AppSettings.setLibraryLayout(HomeLayout())
+                        AppSettings.setLibraryLayout(HomeLayout.DEFAULT_LIBRARY)
                     } else {
-                        AppSettings.setHomeLayout(HomeLayout())
+                        AppSettings.setHomeLayout(HomeLayout.DEFAULT_HOME)
+                        AppSettings.setHideHomeMoods(false)
+                        AppSettings.setHideHomeRecents(false)
                     }
                 },
             )
@@ -279,6 +286,7 @@ fun HomeLayoutDialog(
 private fun homeSlotTitle(slot: String, titles: Map<String, String>): String = when (slot) {
     HOME_SLOT_TOP_PICKS -> stringResource(R.string.home_row_top_picks)
     HOME_SLOT_MOODS -> stringResource(R.string.find_your_mood)
+    HOME_SLOT_MADE_FOR_YOU -> "Playlists Made for You"
     LIBRARY_SLOT_PINNED -> stringResource(R.string.library_row_pinned)
     LIBRARY_SLOT_LINKS -> stringResource(R.string.library_row_links)
     LIBRARY_SLOT_REPLAY -> stringResource(R.string.replay)

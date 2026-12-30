@@ -2,6 +2,7 @@
 
 package com.music.zenith.ui.replay
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -43,19 +44,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -118,11 +115,16 @@ import com.music.zenith.data.model.HEADER_ART_PX
 import com.music.zenith.data.model.ROW_ART_PX
 import com.music.zenith.data.model.artworkAt
 import com.music.zenith.data.settings.AppSettings
+import com.music.zenith.data.stats.MonthStat
 import com.music.zenith.data.stats.ReplaySummary
+import com.music.zenith.ui.components.backdrop.Backdrop
+import com.music.zenith.ui.components.backdrop.backdrops.layerBackdrop
+import com.music.zenith.ui.components.backdrop.backdrops.rememberLayerBackdrop
 import com.music.zenith.ui.icons.SfIcons
 import com.music.zenith.ui.player.MeshPalette
 import com.music.zenith.ui.player.rememberArtworkColors
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
@@ -160,6 +162,8 @@ fun ReplayStories(
         ReplayStoryPage.ordered.filter { page ->
             when (page) {
                 ReplayStoryPage.ALBUMS -> summary.albums.isNotEmpty()
+                ReplayStoryPage.DISCOVERY -> summary.newArtists.isNotEmpty()
+                ReplayStoryPage.JOURNEY -> summary.monthly.size >= 2
                 else -> true
             }
         }
@@ -182,6 +186,18 @@ fun ReplayStories(
     val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
     val motion = !reduceAnimation
 
+    // Halaman yang berhenti di tengah geseran dikembalikan ke posisi pas.
+    LaunchedEffect(pagerState) {
+        androidx.compose.runtime.snapshotFlow {
+            !pagerState.isScrollInProgress && abs(pagerState.currentPageOffsetFraction) > 0.001f
+        }.collectLatest { stuck ->
+            if (stuck) {
+                delay(200)
+                pagerState.scrollToPage(pagerState.currentPage)
+            }
+        }
+    }
+
     DisposableEffect(Unit) { onDispose { ReplayCapture.clear() } }
 
     // Story memenuhi seluruh layar: status bar dan navigation bar disembunyikan
@@ -190,8 +206,9 @@ fun ReplayStories(
     HideStatusBar(true)
     HideSystemBars(true)
 
-    ReplayBacksound(
+    ReplayStorySound(
         summary = summary,
+        page = pages[current.coerceIn(0, pages.lastIndex)],
         silenced = held || paused,
         mainPlayer = mainPlayer,
     )
@@ -259,6 +276,17 @@ fun ReplayStories(
 
 // Frame 9:16 dihapus: story kini edge-to-edge dan menyesuaikan tinggi layar.
 
+/**
+ * Area aman (status bar, cutout, navigation bar) untuk konten story. Hanya
+ * dipakai pada konten, bukan pada halaman, supaya latar tiap halaman (potret
+ * artis, glow recap) tetap menembus sampai tepi atas layar.
+ */
+@Composable
+private fun storySafeInsets(): WindowInsets =
+    WindowInsets.statusBarsIgnoringVisibility
+        .union(WindowInsets.displayCutout)
+        .union(WindowInsets.navigationBarsIgnoringVisibility)
+
 @Composable
 private fun Stage(
     pages: List<ReplayStoryPage>,
@@ -278,6 +306,9 @@ private fun Stage(
     val step by rememberUpdatedState(onStep)
     val drift = rememberDrift(motion)
     val layer = rememberGraphicsLayer()
+    // Merekam latar story (di luar chrome) supaya tombol glass di header
+    // membiaskan latar yang sama, bukan LocalAppBackdrop.
+    val chromeBackdrop = rememberLayerBackdrop()
     // Area aman untuk konten dan header; latar tetap menembus seluruh layar.
     val safe = WindowInsets.statusBarsIgnoringVisibility
         .union(WindowInsets.displayCutout)
@@ -342,7 +373,8 @@ private fun Stage(
                 .drawWithContent {
                     layer.record { this@drawWithContent.drawContent() }
                     drawLayer(layer)
-                },
+                }
+                .layerBackdrop(chromeBackdrop),
         ) {
             StoryBackdrop(
                 colors = hued,
@@ -371,6 +403,7 @@ private fun Stage(
                     IntroAtmosphere(
                         modifier = Modifier.fillMaxSize(),
                         active = motion && (shown == introAt || pagerState.targetPage == introAt),
+                        colors = hued[introAt],
                     )
                 }
             }
@@ -389,7 +422,23 @@ private fun Stage(
                     MinutesAtmosphere(
                         modifier = Modifier.fillMaxSize(),
                         active = motion && (shown == minutesAt || pagerState.targetPage == minutesAt),
+                        colors = hued[minutesAt],
                     )
+                }
+            }
+            // Latar rangkuman diam di belakang dan hanya memudar, jadi tidak ada
+            // sambungan tegas saat kontennya digeser.
+            val recapAt = pages.indexOf(ReplayStoryPage.SUMMARY)
+            if (recapAt >= 0) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val pos = pagerState.currentPage + pagerState.currentPageOffsetFraction
+                            alpha = (1f - abs(pos - recapAt)).coerceIn(0f, 1f)
+                        },
+                ) {
+                    RecapGlow(hued[recapAt])
                 }
             }
             FilmGrain()
@@ -405,7 +454,7 @@ private fun Stage(
 
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(safe),
+                modifier = Modifier.fillMaxSize(),
             ) { index ->
                 StoryPage(
                     page = pages[index],
@@ -432,7 +481,7 @@ private fun Stage(
                 current = current,
                 shown = shown,
                 progress = { progress.value },
-                onClose = onClose,
+                backdrop = chromeBackdrop,
                 onShare = { shareCard(pages[shown.coerceIn(0, pages.lastIndex)]) },
                 enter = { chromeIn.value },
             )
@@ -604,7 +653,7 @@ private fun StoryChrome(
     current: Int,
     shown: Int,
     progress: () -> Float,
-    onClose: () -> Unit,
+    backdrop: Backdrop,
     onShare: () -> Unit,
     enter: () -> Float = { 1f },
 ) {
@@ -658,7 +707,9 @@ private fun StoryChrome(
                 painter = painterResource(R.drawable.ic_logo),
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(width = 15.dp, height = 10.dp),
+                modifier = Modifier
+                    .size(width = 21.dp, height = 14.dp)
+                    .offset(y = 0.5.dp),
             )
             Spacer(Modifier.width(4.dp))
             Text(
@@ -668,7 +719,7 @@ private fun StoryChrome(
                 color = Color.White.copy(alpha = 0.92f),
             )
             Spacer(Modifier.width(14.dp))
-            ChromeButton(onShare) {
+            ChromeButton(backdrop, onShare) {
                 Icon(
                     imageVector = SfIcons.Share,
                     contentDescription = stringResource(R.string.share_my_replay),
@@ -676,31 +727,25 @@ private fun StoryChrome(
                     modifier = Modifier.size(15.dp),
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            ChromeButton(onClose) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.close_replay),
-                    tint = Color.White,
-                    modifier = Modifier.size(17.dp),
-                )
-            }
         }
     }
 }
 
 @Composable
-private fun ChromeButton(onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun ChromeButton(
+    backdrop: Backdrop,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    // Flat, neutral scrim: the glass version boosted the vivid backdrop into a
+    // hot red/orange blob that competed with the artwork.
     Box(
         Modifier
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.26f))
+            .border(0.7.dp, Color.White.copy(alpha = 0.20f), CircleShape)
             .size(34.dp)
             .clip(CircleShape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.14f)),
-                ),
-            )
-            .border(0.7.dp, Color.White.copy(alpha = 0.28f), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { content() }
@@ -816,7 +861,6 @@ private fun StoryPage(
                 scaleY = 1f - a * 0.04f
             },
     ) {
-        if (page == ReplayStoryPage.SUMMARY) RecapGlow(colors)
         if (page == ReplayStoryPage.ARTISTS) ArtistPortraitBackdrop(summary, reveal, pageOffset, motion)
         if (page == ReplayStoryPage.INTRO) {
             IntroPage(
@@ -831,19 +875,22 @@ private fun StoryPage(
         } else Column(
             Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(storySafeInsets())
                 .padding(horizontal = 20.dp)
                 .padding(top = CHROME_HEIGHT, bottom = 18.dp),
         ) {
             when (page) {
                 ReplayStoryPage.INTRO -> Unit
+                ReplayStoryPage.DISCOVERY -> DiscoveryStory(summary, headline, reveal, drift, pageOffset)
+                ReplayStoryPage.JOURNEY -> JourneyStory(summary, headline, reveal)
                 ReplayStoryPage.MINUTES -> MinutesStory(summary, headline, reveal, drift, pageOffset)
                 ReplayStoryPage.ARTISTS -> ArtistsStory(summary, headline, reveal, pageOffset)
-                ReplayStoryPage.SONGS -> SongsStory(summary, headline, reveal)
+                ReplayStoryPage.SONGS -> SongsStory(summary, headline, reveal, drift)
                 ReplayStoryPage.ALBUMS -> AlbumsStory(summary, headline, reveal, drift, pageOffset)
-                ReplayStoryPage.GENRES -> PersonalityStory(summary, headline, colors, reveal, drift)
-                ReplayStoryPage.HABITS -> HabitsStory(summary, headline, reveal)
+                ReplayStoryPage.GENRES -> GenresStory(summary, headline, colors, reveal, drift, pageOffset)
+                ReplayStoryPage.HABITS -> HabitsStory(summary, headline, reveal, drift, pageOffset)
                 ReplayStoryPage.SUMMARY ->
-                    RecapStory(summary, headline, reveal, onShare = { onShare(ReplayStoryPage.SUMMARY) }, onRestart = onRestart, hideActions = capturing)
+                    RecapStory(summary, headline, reveal, drift, onShare = { onShare(ReplayStoryPage.SUMMARY) }, onRestart = onRestart, hideActions = capturing)
             }
         }
     }
@@ -948,12 +995,12 @@ private fun IntroPage(
 
     val label = remember(summary) { summary.localizedLabel(context) }
     val yearSize = when {
-        label.length <= 4 -> 92.sp
-        label.length <= 9 -> 56.sp
+        label.length <= 4 -> 120.sp
+        label.length <= 9 -> 64.sp
         else -> 38.sp
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(storySafeInsets())) {
         val headlineSize = when {
             maxHeight < 560.dp -> 44
             maxHeight < 680.dp -> 52
@@ -984,8 +1031,8 @@ private fun IntroPage(
                 style = MaterialTheme.typography.displayLarge,
                 fontSize = yearSize,
                 lineHeight = yearSize * 0.98f,
-                fontWeight = FontWeight.W200,
-                letterSpacing = (-3).sp,
+                fontWeight = FontWeight.W800,
+                letterSpacing = (-4).sp,
                 color = Color.White,
                 maxLines = 1,
                 softWrap = false,
@@ -1008,8 +1055,7 @@ private fun IntroPage(
             Text(
                 text = stringResource(R.string.replay_story_intro_sub),
                 style = MaterialTheme.typography.bodyLarge,
-                fontFamily = FontFamily.Serif,
-                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.W500,
                 color = Color.White.copy(alpha = 0.78f),
                 modifier = Modifier.staged(reveal, 0.775f, 0.125f),
             )
@@ -1068,6 +1114,26 @@ private fun RelivePill(text: String, onClick: () -> Unit, modifier: Modifier = M
 }
 
 private const val INTRO_TIMELINE_MS = 2000
+
+private class SongFanSlot(
+    val dx: Float,
+    val dy: Float,
+    val angle: Float,
+    val scale: Float,
+    val start: Float,
+)
+
+private val SongFan = listOf(
+    SongFanSlot(-26f, -16f, -8f, 0.92f, 0.05f),
+    SongFanSlot(12f, 18f, 7f, 0.92f, 0.12f),
+    SongFanSlot(-30f, 24f, -15f, 0.80f, 0.18f),
+)
+
+/** Ease-out dengan overshoot kecil di ujung (pegas masuk cover). */
+private fun easeSpring(t: Float): Float {
+    val u = t.coerceIn(0f, 1f) - 1f
+    return 1f + 2.2f * u * u * u + 1.2f * u * u
+}
 private val IntroTau = (2.0 * PI).toFloat()
 
 /**
@@ -1161,7 +1227,7 @@ private fun IntroCover(
         // Hero masuk terakhir dengan pegas lembut; pendamping hampir tanpa pantulan.
         enter.animateTo(
             1f,
-            if (slot.hero) spring(0.68f, Spring.StiffnessLow) else spring(1f, 130f),
+            if (slot.hero) spring(0.68f, Spring.StiffnessLow) else spring(0.72f, 110f),
         )
     }
     val size = unit * slot.size
@@ -1180,14 +1246,19 @@ private fun IntroCover(
                 val back = 1f - e
                 val t = drift() * IntroTau * slot.freq + slot.phase
                 alpha = (e * 2.2f).coerceIn(0f, 1f)
-                val s = 0.80f + 0.20f * e
+                // Scale and fade out of the hero with a little overshoot, then each
+                // cover orbits slowly (Apple Music Replay opening).
+                val from = if (slot.hero) 0.80f else 0.35f
+                val s = from + (1f - from) * e
                 scaleX = s
                 scaleY = s
-                translationX = back * slot.fromX * 140.dp.toPx() + pageOffset() * 60.dp.toPx() * slot.depth
-                translationY = back * slot.fromY * 140.dp.toPx() + sin(t) * 3.dp.toPx()
+                val orbit = (if (slot.hero) 3.dp else 9.dp).toPx()
+                val fromHeroX = if (slot.hero) 0f else (0.5f - slot.cx) * w.toPx()
+                val fromHeroY = if (slot.hero) 40.dp.toPx() else (0.5f - slot.cy) * h.toPx()
+                translationX = back * fromHeroX + pageOffset() * 60.dp.toPx() * slot.depth + cos(t) * orbit
+                translationY = back * fromHeroY + sin(t) * orbit
                 rotationZ = slot.angle * (0.5f + 0.5f * e) + back * slot.fromX * 10f + sin(t * 0.7f) * 0.5f
             }
-            .border(0.6.dp, Color.White.copy(alpha = 0.16f), shape),
     )
 }
 
@@ -1218,6 +1289,7 @@ private fun ColumnScope.MinutesStory(
     // 900-1900, statistik 1500-1900 dan seterusnya bergantian.
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val compact = maxHeight < 560.dp
+        MinutesCovers(summary, reveal, drift, pageOffset, maxWidth, maxHeight)
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(if (compact) 2.dp else 12.dp))
             MinutesHeadline(
@@ -1253,6 +1325,78 @@ private fun ColumnScope.MinutesStory(
 
 private val WarmWhite = Color(0xFFFFF4E8)
 
+private class MinutesSlot(
+    val cx: Float,
+    val cy: Float,
+    val size: Float,
+    val angle: Float,
+    val fromX: Float,
+    val fromY: Float,
+    val start: Float,
+    val freq: Int,
+    val phase: Float,
+)
+
+private val MinutesSlots = listOf(
+    MinutesSlot(0.17f, 0.28f, 0.26f, -8f, -1f, -0.6f, 0.08f, 2, 0.4f),
+    MinutesSlot(0.81f, 0.25f, 0.30f, 7f, 1f, -0.8f, 0.14f, 3, 1.7f),
+    MinutesSlot(0.70f, 0.60f, 0.20f, -5f, 1f, 0.8f, 0.20f, 2, 4.1f),
+)
+
+/** Ease-out dengan overshoot kecil di ujung, untuk pegas masuk cover. */
+private fun easeBack(t: Float): Float {
+    val u = t.coerceIn(0f, 1f) - 1f
+    return 1f + 2.2f * u * u * u + 1.2f * u * u
+}
+
+/**
+ * Cover album melayang di balik angka: masuk dari sisi masing-masing, menetap
+ * dengan sedikit overshoot, lalu mengorbit pelan (Apple Music Replay).
+ */
+@Composable
+private fun MinutesCovers(
+    summary: ReplaySummary,
+    reveal: Animatable<Float, *>,
+    drift: () -> Float,
+    pageOffset: () -> Float,
+    w: Dp,
+    h: Dp,
+) {
+    val covers = remember(summary) {
+        (summary.albums.mapNotNull { it.artworkUrl } + summary.songs.mapNotNull { it.song.thumbnailUrl })
+            .distinct()
+            .take(MinutesSlots.size)
+    }
+    covers.forEachIndexed { index, url ->
+        val slot = MinutesSlots[index]
+        val size = w * slot.size
+        Cover(
+            url = url,
+            fallbackText = "",
+            size = size,
+            shape = RoundedCornerShape(14.dp),
+            px = CARD_ART_PX,
+            elevated = true,
+            modifier = Modifier
+                .offset(x = w * slot.cx - size / 2, y = h * slot.cy - size / 2)
+                .graphicsLayer {
+                    val e = ease((reveal.value - slot.start) / 0.22f)
+                    val pop = easeBack((reveal.value - slot.start) / 0.22f)
+                    val back = 1f - e
+                    val t = drift() * IntroTau * slot.freq + slot.phase
+                    alpha = e * 0.96f
+                    val s = 0.6f + 0.4f * pop
+                    scaleX = s
+                    scaleY = s
+                    translationX = back * slot.fromX * 120.dp.toPx() +
+                        pageOffset() * 40.dp.toPx() * (1f + index * 0.3f) + cos(t) * 7.dp.toPx()
+                    translationY = back * slot.fromY * 120.dp.toPx() + sin(t) * 7.dp.toPx()
+                    rotationZ = slot.angle * (0.5f + 0.5f * e) + sin(t * 0.7f) * 0.8f
+                },
+        )
+    }
+}
+
 /** Ease-out kubik: hitungan melambat alami menuju angka akhir. */
 private fun easeCubic(t: Float): Float {
     val u = 1f - t.coerceIn(0f, 1f)
@@ -1267,15 +1411,14 @@ private fun MinutesHeadline(parts: List<HeadlineRun>, textSize: Int, modifier: M
             parts.forEach { run ->
                 withStyle(
                     SpanStyle(
-                        fontWeight = if (run.bold) FontWeight.W700 else FontWeight.W400,
-                        fontStyle = if (run.bold) FontStyle.Italic else FontStyle.Normal,
+                        fontWeight = if (run.bold) FontWeight.W800 else FontWeight.W600,
+                        fontStyle = FontStyle.Normal,
                         color = if (run.bold) WarmWhite else WarmWhite.copy(alpha = 0.86f),
                     ),
                 ) { append(run.text) }
             }
         },
         style = MaterialTheme.typography.displayLarge,
-        fontFamily = FontFamily.Serif,
         fontSize = textSize.sp,
         lineHeight = (textSize * 1.08f).sp,
         letterSpacing = (-0.8f).sp,
@@ -1523,6 +1666,7 @@ private fun ColumnScope.SongsStory(
     summary: ReplaySummary,
     headline: List<HeadlineRun>,
     reveal: Animatable<Float, *>,
+    drift: () -> Float = { 0f },
 ) {
     val context = LocalContext.current
     val rows = summary.songRows(STORY_ROWS)
@@ -1530,8 +1674,8 @@ private fun ColumnScope.SongsStory(
     MaskReveal(reveal, 0f) { Headline(headline, textSize = 32) }
     Spacer(Modifier.height(14.dp))
     BoxWithConstraints(Modifier.weight(3f).fillMaxWidth()) {
-        val d = minOf(maxHeight, maxWidth * 0.55f)
-        val numberSize = minOf(d.value * 0.36f, 64f)
+        val d = minOf(maxHeight, maxWidth * 0.58f)
+        val numberSize = minOf(d.value * 0.40f, 72f)
         Column(
             Modifier.align(Alignment.CenterStart).width(maxWidth - d - 12.dp).staged(reveal, 0.15f),
         ) {
@@ -1544,14 +1688,16 @@ private fun ColumnScope.SongsStory(
                 color = Color.White.copy(alpha = 0.95f),
             )
             Spacer(Modifier.height(4.dp))
-            Text(
-                text = lead.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.W800,
-                color = Color.White,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
+            MaskReveal(reveal, 0.22f, span = 0.3f) {
+                Text(
+                    text = lead.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.W800,
+                    color = Color.White,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             lead.subtitle?.let {
                 Text(
                     text = it,
@@ -1571,13 +1717,48 @@ private fun ColumnScope.SongsStory(
                 color = Color.White.copy(alpha = 0.9f),
             )
         }
+        // Cover #2..#4 start stacked under the hero, then fan out with a spring
+        // and keep swaying a little (Apple Music Replay top songs).
+        rows.drop(1).take(SongFan.size).forEachIndexed { index, row ->
+            val fan = SongFan[index]
+            Cover(
+                url = row.artworkUrl,
+                fallbackText = row.title,
+                size = d * fan.scale,
+                shape = RoundedCornerShape(14.dp),
+                px = HEADER_ART_PX,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .graphicsLayer {
+                        val raw = (reveal.value - fan.start) / 0.3f
+                        val e = easeSpring(raw)
+                        val t = drift() * 2f * PI.toFloat() * (index + 1)
+                        alpha = ease(raw) * 0.96f
+                        translationX = e * fan.dx.dp.toPx() + cos(t) * 3.dp.toPx()
+                        translationY = e * fan.dy.dp.toPx() + sin(t) * 3.dp.toPx()
+                        rotationZ = e * fan.angle + sin(t * 0.7f) * 1.2f
+                        val s = 0.8f + 0.2f * e
+                        scaleX = s
+                        scaleY = s
+                    },
+            )
+        }
         Cover(
             url = lead.artworkUrl,
             fallbackText = lead.title,
             size = d,
             shape = RoundedCornerShape(14.dp),
             px = HEADER_ART_PX,
-            modifier = Modifier.align(Alignment.CenterEnd).popped(reveal, 0.10f, 0.55f, 0.8f),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .graphicsLayer {
+                    val raw = (reveal.value - 0.10f) / 0.5f
+                    alpha = ease(raw)
+                    val s = 0.78f + 0.22f * easeSpring(raw)
+                    scaleX = s
+                    scaleY = s
+                    rotationZ = -1.5f * ease(raw) + sin(drift() * 2f * PI.toFloat()) * 0.8f
+                },
         )
     }
     Spacer(Modifier.height(12.dp))
@@ -1606,10 +1787,9 @@ private fun SongRowItem(
         Row(Modifier.padding(start = indent), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "%02d".format(row.rank),
-                fontFamily = FontFamily.Serif,
-                fontStyle = FontStyle.Italic,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.W700,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.W800,
+                letterSpacing = (-0.5).sp,
                 color = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier.width(44.dp),
             )
@@ -1753,67 +1933,146 @@ private fun ColumnScope.AlbumsStory(
     }
 }
 
-// ── 06 · Kepribadian musik ──────────────────────────────────────────────────
+// ── 06 · Genre teratas ──────────────────────────────────────────────────
 
 @Composable
-private fun ColumnScope.PersonalityStory(
+private fun ColumnScope.GenresStory(
     summary: ReplaySummary,
     headline: List<HeadlineRun>,
     colors: List<Color>,
     reveal: Animatable<Float, *>,
     drift: () -> Float,
+    pageOffset: () -> Float,
 ) {
     val context = LocalContext.current
     val persona = remember(summary) { summary.personality() }
-    val behaviors = remember(summary, persona) { summary.behaviorLines(context, persona) }
-    val genres = remember(summary) { summary.genres.take(3).joinToString("  ·  ") { it.title } }
+    val lead = summary.genres.firstOrNull()
+    val total = remember(summary) { summary.genres.sumOf { it.ms }.coerceAtLeast(1L) }
+    val covers = remember(summary) {
+        (summary.albums.mapNotNull { it.artworkUrl } + summary.songs.mapNotNull { it.song.thumbnailUrl })
+            .distinct()
+            .take(GenreDeck.size)
+    }
+    // Cover paling atas ada di depan; sisanya menumpuk di belakangnya.
+    val deck = remember(covers) {
+        buildList<Pair<GenreDeckSlot, String>> {
+            for (i in 1 until covers.size) add(GenreDeck[i - 1] to covers[i])
+            if (covers.isNotEmpty()) add(GenreDeck.last() to covers[0])
+        }
+    }
 
-    Kicker(stringResource(R.string.replay_kicker_personality), Modifier.staged(reveal, 0f))
-    SoundOrb(
-        hours = summary.hourOfDay,
-        colors = colors,
-        reveal = reveal,
-        drift = drift,
-        modifier = Modifier.weight(1.4f).fillMaxWidth(),
-    )
-    MaskReveal(reveal, 0.30f) {
-        Text(
-            text = persona.title(context),
-            style = MaterialTheme.typography.displayMedium,
-            fontSize = 40.sp,
-            lineHeight = 42.sp,
-            fontWeight = FontWeight.W900,
-            letterSpacing = (-1).sp,
-            color = Color.White,
-        )
-    }
+    Kicker(stringResource(R.string.top_genres), Modifier.staged(reveal, 0f))
     Spacer(Modifier.height(6.dp))
-    Text(
-        text = persona.description(context),
-        style = MaterialTheme.typography.bodyMedium,
-        color = Color.White.copy(alpha = 0.80f),
-        modifier = Modifier.staged(reveal, 0.42f),
-    )
-    if (genres.isNotEmpty()) {
-        Spacer(Modifier.height(10.dp))
-        GenreBars(summary, reveal, 0.52f)
-    }
-    Spacer(Modifier.height(10.dp))
-    behaviors.take(1).forEachIndexed { index, line ->
-        Row(
-            Modifier.padding(vertical = 2.dp).staged(reveal, 0.60f + index * 0.08f, 0.3f, 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.8f)))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = line,
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White.copy(alpha = 0.78f),
+    MaskReveal(reveal, 0.05f) { Headline(headline, textSize = 24) }
+    BoxWithConstraints(Modifier.weight(1.5f).fillMaxWidth().padding(vertical = 8.dp)) {
+        val w = maxWidth
+        val h = maxHeight
+        val unit = minOf(w, h)
+        SoundOrb(
+            hours = summary.hourOfDay,
+            colors = colors,
+            reveal = reveal,
+            drift = drift,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                alpha = 0.55f
+                scaleX = 1.1f
+                scaleY = 1.1f
+            },
+        )
+        deck.forEachIndexed { index, (slot, url) ->
+            val side = unit * slot.scale
+            Cover(
+                url = url,
+                fallbackText = "",
+                size = side,
+                shape = RoundedCornerShape(14.dp),
+                px = HEADER_ART_PX,
+                elevated = true,
+                modifier = Modifier
+                    .offset(x = w * (0.5f + slot.dx) - side / 2, y = h * (0.5f + slot.dy) - side / 2)
+                    .graphicsLayer {
+                        val raw = (reveal.value - slot.start) / 0.30f
+                        val e = easeSpring(raw)
+                        val back = 1f - e
+                        val t = drift() * IntroTau * slot.freq + slot.phase
+                        alpha = (ease(raw) * 2f).coerceIn(0f, 1f)
+                        val s = 0.7f + 0.3f * e
+                        scaleX = s
+                        scaleY = s
+                        translationX = back * slot.fromX * w.toPx() * 0.8f +
+                            pageOffset() * 50.dp.toPx() * (0.4f + 0.15f * index) + cos(t) * 4.dp.toPx()
+                        translationY = back * slot.fromY * h.toPx() * 0.8f + sin(t) * 4.dp.toPx()
+                        rotationZ = slot.angle * e + back * slot.fromX * 20f + sin(t * 0.7f) * 1.2f
+                    },
             )
         }
     }
+    lead?.let { top ->
+        val name = top.title
+        val nameSize = when {
+            name.length <= 7 -> 64
+            name.length <= 12 -> 48
+            else -> 36
+        }
+        val share = (top.ms * 100 / total).toInt()
+        Spacer(Modifier.height(4.dp))
+        MaskReveal(reveal, 0.30f, span = 0.45f) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.displayLarge,
+                fontSize = nameSize.sp,
+                lineHeight = nameSize.sp,
+                fontWeight = FontWeight.W900,
+                letterSpacing = (-2).sp,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Text(
+            text = "$share% · ${formatListening(context, top.ms)}",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.W600,
+            color = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.staged(reveal, 0.42f),
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = persona.title(context).uppercase(Locale.ROOT),
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.W700,
+        letterSpacing = 2.sp,
+        color = Color.White.copy(alpha = 0.7f),
+        modifier = Modifier.staged(reveal, 0.46f),
+    )
+    if (summary.genres.size > 1) {
+        Spacer(Modifier.height(10.dp))
+        GenreBars(summary, reveal, 0.52f)
+    }
 }
+
+private class GenreDeckSlot(
+    val dx: Float,
+    val dy: Float,
+    val angle: Float,
+    val scale: Float,
+    val fromX: Float,
+    val fromY: Float,
+    val start: Float,
+    val freq: Int,
+    val phase: Float,
+)
+
+/** Empat cover di belakang, satu cover utama di depan (slot terakhir). */
+private val GenreDeck = listOf(
+    GenreDeckSlot(-0.27f, -0.16f, -12f, 0.50f, -1f, -1f, 0.04f, 2, 0.6f),
+    GenreDeckSlot(0.27f, -0.12f, 10f, 0.48f, 1f, -1f, 0.09f, 3, 1.9f),
+    GenreDeckSlot(-0.24f, 0.18f, -7f, 0.52f, -1f, 1f, 0.14f, 2, 3.0f),
+    GenreDeckSlot(0.25f, 0.20f, 8f, 0.50f, 1f, 1f, 0.19f, 3, 4.2f),
+    GenreDeckSlot(0f, 0f, -2f, 0.72f, 0f, 1f, 0.26f, 1, 0f),
+)
 
 /**
  * Visualisasi suara melingkar dari jam-jam mendengarkan pengguna: panjang batang
@@ -1879,6 +2138,85 @@ private fun SoundOrb(
 
 // ── 07 · Recap akhir ────────────────────────────────────────────────────────
 
+private class FinalSlot(
+    val cx: Float,
+    val cy: Float,
+    val size: Float,
+    val angle: Float,
+    val start: Float,
+)
+
+/** Empat cover di sudut, cover utama di tengah, lalu foto artis bundar di depan. */
+private val FinalSlots = listOf(
+    FinalSlot(0.17f, 0.30f, 0.30f, -9f, 0.05f),
+    FinalSlot(0.83f, 0.26f, 0.30f, 8f, 0.10f),
+    FinalSlot(0.16f, 0.78f, 0.28f, 7f, 0.15f),
+    FinalSlot(0.84f, 0.74f, 0.30f, -7f, 0.20f),
+    FinalSlot(0.50f, 0.50f, 0.50f, -2f, 0.28f),
+    FinalSlot(0.70f, 0.80f, 0.24f, 0f, 0.38f),
+)
+
+/**
+ * Semua artwork berkumpul menjadi satu komposisi: tiap keping terbang masuk dari
+ * luar dengan pegas, berhenti di posisi akhir, lalu hanya bergoyang pelan.
+ */
+@Composable
+private fun FinalComposition(
+    summary: ReplaySummary,
+    reveal: Animatable<Float, *>,
+    drift: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val covers = remember(summary) {
+        (summary.songs.mapNotNull { it.song.thumbnailUrl } + summary.albums.mapNotNull { it.artworkUrl })
+            .distinct()
+            .take(5)
+    }
+    val artist = remember(summary) { summary.artists.firstOrNull()?.artworkUrl }
+    val tiles = remember(covers, artist) {
+        buildList<Pair<FinalSlot, String>> {
+            for (i in 0 until 4) covers.getOrNull(i + 1)?.let { add(FinalSlots[i] to it) }
+            covers.getOrNull(0)?.let { add(FinalSlots[4] to it) }
+            artist?.let { add(FinalSlots[5] to it) }
+        }
+    }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val w = maxWidth
+        val h = maxHeight
+        val unit = minOf(w, h * 1.25f)
+        tiles.forEachIndexed { index, (slot, url) ->
+            val side = unit * slot.size
+            val round = slot === FinalSlots[5]
+            Cover(
+                url = url,
+                fallbackText = "",
+                size = side,
+                shape = if (round) CircleShape else RoundedCornerShape(14.dp),
+                px = if (slot.size >= 0.5f) HEADER_ART_PX else CARD_ART_PX,
+                elevated = true,
+                modifier = Modifier
+                    .offset(x = w * slot.cx - side / 2, y = h * slot.cy - side / 2)
+                    .graphicsLayer {
+                        val raw = (reveal.value - slot.start) / 0.32f
+                        val e = easeSpring(raw)
+                        val back = 1f - e
+                        val t = drift() * IntroTau * (1 + index % 3) + index * 1.3f
+                        alpha = (ease(raw) * 2f).coerceIn(0f, 1f)
+                        val s = 0.7f + 0.3f * e
+                        scaleX = s
+                        scaleY = s
+                        translationX = back * (slot.cx - 0.5f) * w.toPx() * 2.4f + cos(t) * 4.dp.toPx()
+                        translationY = back * (slot.cy - 0.5f) * h.toPx() * 2.4f + sin(t) * 4.dp.toPx()
+                        rotationZ = slot.angle * e + back * 24f + sin(t * 0.7f) * 0.8f
+                    }
+                    .then(
+                        if (round) Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape) else Modifier,
+                    ),
+            )
+        }
+    }
+}
+
 /** Latar hitam dengan glow warna di tepi, seperti ringkasan Replay Apple Music. */
 @Composable
 private fun RecapGlow(colors: List<Color>) {
@@ -1911,6 +2249,7 @@ private fun ColumnScope.RecapStory(
     summary: ReplaySummary,
     headline: List<HeadlineRun>,
     reveal: Animatable<Float, *>,
+    drift: () -> Float,
     onShare: () -> Unit,
     onRestart: () -> Unit,
     hideActions: Boolean = false,
@@ -1950,40 +2289,22 @@ private fun ColumnScope.RecapStory(
         )
     }
     Spacer(Modifier.height(10.dp))
-    Row(Modifier.weight(1f).fillMaxWidth()) {
-        BoxWithConstraints(Modifier.weight(1.2f).fillMaxHeight()) {
-            // Layar pendek: subtitle dibuang dan baris dirapatkan supaya
-            // ketiga daftar muat tanpa terpotong.
-            val roomy = maxHeight >= 400.dp
-            // Jumlah baris per daftar mengikuti tinggi yang tersedia, supaya
-            // daftar tidak meluber dan tertimpa headline di bawahnya.
-            val rowHeight = if (roomy) 42.dp else 24.dp
-            val perList = ((maxHeight / 3f - 30.dp) / rowHeight).toInt().coerceIn(1, 3)
-            Column(
-                Modifier.fillMaxSize().clipToBounds().staged(reveal, 0.18f, 0.5f),
-                verticalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                RecapList(stringResource(R.string.top_artists), artists.take(perList), withSubtitle = false, roomy = roomy)
-                RecapList(stringResource(R.string.top_songs), songs.take(perList), withSubtitle = roomy, roomy = roomy)
-                RecapList(stringResource(R.string.top_albums), albums.take(perList), withSubtitle = roomy, roomy = roomy)
-            }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+        FinalComposition(summary, reveal, drift)
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(
+        Modifier.fillMaxWidth().staged(reveal, 0.45f, 0.3f, 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.weight(1f)) {
+            RecapList(stringResource(R.string.top_artists), artists.take(1), withSubtitle = false, roomy = false)
         }
-        BoxWithConstraints(Modifier.weight(0.8f).fillMaxHeight()) {
-            val d = minOf(maxWidth - 8.dp, maxHeight / 3.3f)
-            val x = (maxWidth - d) / 2f
-            val gap = d * 1.12f
-            artists.firstOrNull()?.let {
-                Cover(it.artworkUrl, it.title, d, CircleShape, CARD_ART_PX,
-                    Modifier.offset(x = x).popped(reveal, 0.22f).border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape))
-            }
-            songs.firstOrNull()?.let {
-                Cover(it.artworkUrl, it.title, d, RoundedCornerShape(14.dp), CARD_ART_PX,
-                    Modifier.offset(x = x, y = gap).popped(reveal, 0.28f))
-            }
-            albums.firstOrNull()?.let {
-                Cover(it.artworkUrl, it.title, d, RoundedCornerShape(14.dp), CARD_ART_PX,
-                    Modifier.offset(x = x, y = gap * 2f).popped(reveal, 0.34f))
-            }
+        Box(Modifier.weight(1f)) {
+            RecapList(stringResource(R.string.top_songs), songs.take(1), withSubtitle = false, roomy = false)
+        }
+        Box(Modifier.weight(1f)) {
+            RecapList(stringResource(R.string.top_albums), albums.take(1), withSubtitle = false, roomy = false)
         }
     }
     Spacer(Modifier.height(10.dp))
@@ -2092,6 +2413,275 @@ private fun Cover(
     }
 }
 
+// ── Artis baru ──────────────────────────────────────────────────────────────
+
+private const val DISCOVERY_CARDS = 5
+
+/**
+ * Artis yang baru ditemukan: kartu bertumpuk yang masuk dari belakang ke depan
+ * satu per satu, sampai artis yang paling banyak diputar menjadi fokus.
+ */
+@Composable
+private fun ColumnScope.DiscoveryStory(
+    summary: ReplaySummary,
+    headline: List<HeadlineRun>,
+    reveal: Animatable<Float, *>,
+    drift: () -> Float,
+    pageOffset: () -> Float,
+) {
+    val context = LocalContext.current
+    val fresh = summary.newArtists
+    val lead = fresh.firstOrNull() ?: return
+    val stack = remember(summary) { fresh.take(DISCOVERY_CARDS) }
+    val nameSize = when {
+        lead.title.length <= 10 -> 56
+        lead.title.length <= 16 -> 42
+        else -> 32
+    }
+
+    Kicker(stringResource(R.string.replay_kicker_discovery), Modifier.staged(reveal, 0f))
+    Spacer(Modifier.height(6.dp))
+    MaskReveal(reveal, 0.05f) { Headline(headline, textSize = 26) }
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 10.dp)) {
+        val d = minOf(maxWidth * 0.74f, maxHeight * 0.88f)
+        // Digambar dari kartu paling belakang ke paling depan (artis utama terakhir).
+        for (index in stack.lastIndex downTo 0) {
+            val row = stack[index]
+            Cover(
+                url = row.artworkUrl,
+                fallbackText = row.title,
+                size = d,
+                shape = RoundedCornerShape(22.dp),
+                px = HEADER_ART_PX,
+                elevated = true,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .graphicsLayer {
+                        val order = stack.lastIndex - index
+                        val raw = (reveal.value - 0.06f - order * 0.07f) / 0.30f
+                        val e = easeSpring(raw)
+                        val back = 1f - e
+                        val t = drift() * IntroTau * (1 + index % 2) + index * 1.7f
+                        val lean = if (index % 2 == 0) -1f else 1f
+                        alpha = (ease(raw) * 2f).coerceIn(0f, 1f)
+                        val s = (1f - index * 0.07f) * (0.8f + 0.2f * e)
+                        scaleX = s
+                        scaleY = s
+                        translationX = lean * index * 26.dp.toPx() * e +
+                            pageOffset() * 50.dp.toPx() * (1f + index * 0.2f) + cos(t) * 3.dp.toPx()
+                        translationY = -index * 16.dp.toPx() * e + back * 140.dp.toPx() + sin(t) * 3.dp.toPx()
+                        rotationZ = lean * index * 4f * e + sin(t * 0.7f) * 0.8f
+                    },
+            )
+        }
+    }
+    MaskReveal(reveal, 0.35f, span = 0.45f) {
+        Text(
+            text = lead.title,
+            style = MaterialTheme.typography.displayLarge,
+            fontSize = nameSize.sp,
+            lineHeight = (nameSize * 1.0f).sp,
+            fontWeight = FontWeight.W900,
+            letterSpacing = (-2).sp,
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    Text(
+        text = "${formatListening(context, lead.ms)} · ${context.replayCount(lead.plays, R.plurals.replay_play_count)}",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.W600,
+        color = Color.White.copy(alpha = 0.9f),
+        modifier = Modifier.staged(reveal, 0.45f),
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(
+        Modifier.staged(reveal, 0.52f),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Text(
+            text = grouped(fresh.size.toLong()),
+            fontSize = 44.sp,
+            lineHeight = 44.sp,
+            fontWeight = FontWeight.W900,
+            color = Color.White,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = stringResource(R.string.replay_stat_new_artists).uppercase(Locale.ROOT),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.W700,
+            letterSpacing = 2.sp,
+            color = Color.White.copy(alpha = 0.7f),
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+    }
+    if (fresh.size > 1) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = fresh.drop(1).take(4).joinToString("  ·  ") { it.title },
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.75f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.staged(reveal, 0.58f),
+        )
+    }
+}
+
+// ── Perjalanan bulanan ──────────────────────────────────────────────────────
+
+/**
+ * Satu bulan dalam fokus pada satu waktu, berganti halus ke bulan berikutnya,
+ * dengan batang per bulan di bawahnya. Geser horizontal sudah dipakai pager
+ * story, jadi pergantian bulan berjalan sendiri.
+ */
+@Composable
+private fun ColumnScope.JourneyStory(
+    summary: ReplaySummary,
+    headline: List<HeadlineRun>,
+    reveal: Animatable<Float, *>,
+) {
+    val months = remember(summary) { summary.monthly.takeLast(12) }
+    if (months.isEmpty()) return
+    val peak = remember(months) { months.maxOf { it.ms }.coerceAtLeast(1L).toFloat() }
+    var focus by remember(months) { mutableStateOf(0) }
+    LaunchedEffect(months) {
+        focus = 0
+        delay(900)
+        for (i in 1 until months.size) {
+            delay(1100)
+            focus = i
+        }
+    }
+
+    Kicker(stringResource(R.string.replay_kicker_journey), Modifier.staged(reveal, 0f))
+    Spacer(Modifier.height(6.dp))
+    MaskReveal(reveal, 0.05f) { Headline(headline, textSize = 26) }
+    Crossfade(
+        targetState = focus.coerceIn(0, months.lastIndex),
+        modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 10.dp),
+        animationSpec = tween(450),
+        label = "month",
+    ) { index ->
+        MonthScene(months[index])
+    }
+    Canvas(Modifier.fillMaxWidth().height(88.dp)) {
+        val n = months.size
+        val gap = 6.dp.toPx()
+        val barWidth = (size.width - gap * (n - 1)) / n
+        val minHeight = 4.dp.toPx()
+        for (i in 0 until n) {
+            val v = months[i].ms / peak
+            val grow = ease((reveal.value - 0.10f - i * 0.02f) / 0.30f)
+            val h = (minHeight + (size.height - minHeight) * v) * grow
+            drawRoundRect(
+                color = Color.White.copy(alpha = if (i == focus) 1f else 0.35f),
+                topLeft = Offset(i * (barWidth + gap), size.height - h),
+                size = Size(barWidth, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(minOf(barWidth / 2f, 8.dp.toPx())),
+            )
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp).staged(reveal, 0.30f, 0.3f, 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = monthLabel(months.first().month, full = false),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.55f),
+        )
+        Text(
+            text = monthLabel(months.last().month, full = false),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.55f),
+        )
+    }
+}
+
+@Composable
+private fun MonthScene(m: MonthStat) {
+    val context = LocalContext.current
+    val name = remember(m) { monthLabel(m.month, full = true) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        Text(
+            text = m.month.take(4),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.W700,
+            letterSpacing = 3.sp,
+            color = Color.White.copy(alpha = 0.7f),
+        )
+        Text(
+            text = name,
+            style = MaterialTheme.typography.displayLarge,
+            fontSize = 48.sp,
+            lineHeight = 50.sp,
+            fontWeight = FontWeight.W900,
+            letterSpacing = (-2).sp,
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Cover(
+                url = m.art ?: m.topArtistArt,
+                fallbackText = m.topSong ?: name,
+                size = 124.dp,
+                shape = RoundedCornerShape(16.dp),
+                px = HEADER_ART_PX,
+                elevated = true,
+            )
+            Spacer(Modifier.width(16.dp))
+            Column {
+                Text(
+                    text = formatListening(context, m.ms),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.W800,
+                    color = Color.White,
+                )
+                m.topArtist?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.top_artist).uppercase(Locale.ROOT),
+                        style = MaterialTheme.typography.labelSmall,
+                        letterSpacing = 2.sp,
+                        color = Color.White.copy(alpha = 0.6f),
+                    )
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.W700,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                m.topSong?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.top_song).uppercase(Locale.ROOT),
+                        style = MaterialTheme.typography.labelSmall,
+                        letterSpacing = 2.sp,
+                        color = Color.White.copy(alpha = 0.6f),
+                    )
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.W700,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
 // ── Kebiasaan mendengarkan ──────────────────────────────────────────────────
 
 /** Jam puncak, hari tersibuk, jumlah putaran, dan profil 24 jam, semuanya dari data nyata. */
@@ -2100,34 +2690,64 @@ private fun ColumnScope.HabitsStory(
     summary: ReplaySummary,
     headline: List<HeadlineRun>,
     reveal: Animatable<Float, *>,
+    drift: () -> Float,
+    pageOffset: () -> Float,
 ) {
     val context = LocalContext.current
     val persona = remember(summary) { summary.personality() }
     val peak = summary.peakHour
     val stats = buildList {
-        peak?.let { add(formatHour(context, it) to stringResource(R.string.replay_stat_peak)) }
         add(formatListening(context, summary.averageMsPerDay()) to stringResource(R.string.replay_stat_per_day))
         summary.busiestDay?.let { add(formatDay(context, it) to stringResource(R.string.replay_stat_busiest)) }
         add(grouped(summary.totalPlays.toLong()) to stringResource(R.string.replay_stat_plays))
         add(grouped(summary.distinctSongs.toLong()) to stringResource(R.string.replay_stat_songs))
         add(grouped(summary.distinctArtists.toLong()) to stringResource(R.string.replay_stat_artists))
-        if (summary.distinctAlbums > 0) {
-            add(grouped(summary.distinctAlbums.toLong()) to stringResource(R.string.replay_stat_albums))
-        }
         add("${(persona.nightShare * 100f).toInt()}%" to stringResource(R.string.replay_stat_night))
         add(String.format(Locale.US, "%.1f", persona.repeatRatio) to stringResource(R.string.replay_stat_repeat))
-    }.take(9)
+    }.take(6)
 
     Kicker(stringResource(R.string.replay_kicker_habits), Modifier.staged(reveal, 0f))
     Spacer(Modifier.height(6.dp))
-    MaskReveal(reveal, 0.05f) { Headline(headline, textSize = 28) }
+    MaskReveal(reveal, 0.05f) { Headline(headline, textSize = 24) }
+    if (peak != null) {
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = stringResource(R.string.replay_stat_peak).uppercase(Locale.ROOT),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.W700,
+            letterSpacing = 3.5.sp,
+            color = Color.White.copy(alpha = 0.72f),
+            modifier = Modifier.staged(reveal, 0.12f, 0.2f, 10.dp),
+        )
+        val label = formatHour(context, peak)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val fontSize = (maxWidth.value / (label.length * 0.56f)).coerceIn(44f, 112f).sp
+            Text(
+                text = label,
+                style = MaterialTheme.typography.displayLarge,
+                fontSize = fontSize,
+                lineHeight = fontSize * 0.95f,
+                fontWeight = FontWeight.W900,
+                letterSpacing = (fontSize.value * -0.04f).sp,
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.graphicsLayer {
+                    alpha = ease((reveal.value - 0.16f) / 0.2f)
+                    translationX = pageOffset() * this.size.width * 0.30f
+                    translationY = (1f - ease((reveal.value - 0.16f) / 0.3f)) * 24.dp.toPx() +
+                        sin(drift() * 2f * PI.toFloat() * 3f) * 3.dp.toPx()
+                },
+            )
+        }
+    }
     Spacer(Modifier.height(14.dp))
     Text(
         text = stringResource(R.string.listening_shape).uppercase(Locale.ROOT),
         style = MaterialTheme.typography.labelSmall,
         letterSpacing = 2.sp,
         color = Color.White.copy(alpha = 0.6f),
-        modifier = Modifier.staged(reveal, 0.15f),
+        modifier = Modifier.staged(reveal, 0.20f),
     )
     Spacer(Modifier.height(8.dp))
     HourChart(
@@ -2162,13 +2782,14 @@ private fun HourChart(
 ) {
     val top = remember(hours) { (hours.maxOrNull() ?: 0L).coerceAtLeast(1L).toFloat() }
     Canvas(modifier) {
-        val grow = ease((reveal.value - 0.15f) / 0.6f)
         val n = 24
         val gap = 3.dp.toPx()
         val barWidth = (size.width - gap * (n - 1)) / n
         val minHeight = 3.dp.toPx()
         for (i in 0 until n) {
             val v = if (hours.size >= n) hours[i] / top else 0f
+            // Tiap batang tumbuh bergantian dari kiri ke kanan.
+            val grow = ease((reveal.value - 0.15f - i * 0.012f) / 0.30f)
             val h = (minHeight + (size.height - minHeight) * v) * grow
             drawRoundRect(
                 color = Color.White.copy(alpha = if (i == peak) 1f else 0.40f + 0.30f * v),
@@ -2225,10 +2846,10 @@ private fun StatCell(value: String, label: String, modifier: Modifier = Modifier
     }
 }
 
-/** Tiga genre teratas dengan porsi dari seluruh waktu genre yang tercatat. */
+/** Genre peringkat 2 sampai 4 dengan porsi dari seluruh waktu genre yang tercatat. */
 @Composable
 private fun GenreBars(summary: ReplaySummary, reveal: Animatable<Float, *>, start: Float) {
-    val rows = remember(summary) { summary.genres.take(3) }
+    val rows = remember(summary) { summary.genres.drop(1).take(3) }
     val total = remember(summary) { summary.genres.sumOf { it.ms }.coerceAtLeast(1L) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.forEachIndexed { index, genre ->
@@ -2237,6 +2858,14 @@ private fun GenreBars(summary: ReplaySummary, reveal: Animatable<Float, *>, star
                 Modifier.fillMaxWidth().staged(reveal, start + index * 0.07f, 0.3f, 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Text(
+                    text = "%02d".format(index + 2),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.W700,
+                    letterSpacing = 1.5.sp,
+                    color = Color.White.copy(alpha = 0.6f),
+                    modifier = Modifier.width(28.dp),
+                )
                 Text(
                     text = genre.title,
                     style = MaterialTheme.typography.labelLarge,
@@ -2334,7 +2963,9 @@ private fun CaptureBrand(label: String) {
             painter = painterResource(R.drawable.ic_logo),
             contentDescription = null,
             tint = Color.White.copy(alpha = 0.92f),
-            modifier = Modifier.size(width = 15.dp, height = 10.dp),
+            modifier = Modifier
+                .size(width = 21.dp, height = 14.dp)
+                .offset(y = 0.5.dp),
         )
         Spacer(Modifier.width(4.dp))
         Text(

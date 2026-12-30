@@ -23,7 +23,7 @@ internal object UsbDirectNative {
         System.loadLibrary("zenith_usb")
     }
 
-    /** [candidates] holds [CANDIDATE_INTS] values per candidate, in preference order. */
+    /** [candidates] holds 17 values per candidate, in preference order. */
     external fun open(fd: Int, candidates: IntArray): Long
     external fun chosen(handle: Long): Int
     external fun capacity(handle: Long): Int
@@ -33,8 +33,6 @@ internal object UsbDirectNative {
     external fun frames(handle: Long): Long
     external fun control(handle: Long, input: Boolean, request: Int, value: Int, index: Int, data: ByteArray): ByteArray
     external fun close(handle: Long)
-
-    const val CANDIDATE_INTS = 17
 
     fun encode(plans: List<UsbDescriptors.Plan>): IntArray = plans.flatMap { plan ->
         val a = plan.alternate

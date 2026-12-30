@@ -431,7 +431,10 @@ fun CoverEdgeBackdrop(
     tint: Color? = null,
     frame: () -> ImageBitmap? = { null },
     frozen: Boolean = false,
+    /** Lama penyesuaian warna tepi (ms); null memakai bawaan. Dipanjangkan saat mix. */
+    smoothMillis: Float? = null,
 ) {
+    val smoothNow by androidx.compose.runtime.rememberUpdatedState(smoothMillis)
     val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
     // Warna tepi dari frame klip yang sedang diputar. Frame dibaca lewat lambda
     // supaya layar induk tidak ikut recompose setiap frame baru.
@@ -475,7 +478,7 @@ fun CoverEdgeBackdrop(
             val now = androidx.compose.runtime.withFrameNanos { it }
             val dtNs = if (last == 0L) 16_000_000L else (now - last).coerceAtMost(64_000_000L)
             last = now
-            val k = 1f - kotlin.math.exp(-(dtNs / 1_000_000f) / EDGE_SMOOTH_MILLIS)
+            val k = 1f - kotlin.math.exp(-(dtNs / 1_000_000f) / (smoothNow ?: EDGE_SMOOTH_MILLIS))
             val next = shown.value.mapIndexed { i, c ->
                 androidx.compose.ui.graphics.lerp(c, target[i], k)
             }

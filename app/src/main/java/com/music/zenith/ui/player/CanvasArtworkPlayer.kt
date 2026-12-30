@@ -53,12 +53,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.music.zenith.ui.graphics.FADE_CURVE_STOPS
 import com.music.zenith.ui.graphics.smootherStep
 import com.music.zenith.ui.rememberIsForeground
+import com.music.zenith.ui.components.coverFlightMoving
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.music.zenith.data.Http
 import com.music.zenith.data.canvas.CanvasArtwork
@@ -91,6 +93,22 @@ internal object CanvasResume {
     }
 
     fun positionFor(url: String): Long = synchronized(positions) { positions[url] } ?: 0L
+
+    private var grabbedUrl: String? = null
+    private var grabbedAtMs = 0L
+    private var grabbedTime = 0L
+
+    /** Posisi frame yang baru saja diambil untuk cover terbang. */
+    fun markGrab(url: String, positionMs: Long) {
+        save(url, positionMs)
+        grabbedUrl = url
+        grabbedAtMs = positionMs
+        grabbedTime = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun grabbedPosition(url: String): Long? = grabbedAtMs.takeIf {
+        url == grabbedUrl && android.os.SystemClock.elapsedRealtime() - grabbedTime < 1_000L
+    }
 }
 
 /**
@@ -123,6 +141,41 @@ private const val FRAME_CAPTURE_BUDGET_MS = 8L
 
 /** The longest the capture loop backs off to when readbacks are running slow. */
 private const val FRAME_CAPTURE_MAX_WAIT_MS = 1_000L
+
+/** Interval sependek ini (motion blur Apple Music, 42 ms) dihitung sebagai loop cepat. */
+private const val FRAME_CAPTURE_FAST_INTERVAL_MS = 50L
+
+/**
+ * Batas back-off untuk loop cepat. Tanpa batas longgar, anggaran 8 ms membuat
+ * capture 96 px yang wajar sudah dianggap lambat dan jedanya digandakan terus.
+ */
+private const val FRAME_CAPTURE_FAST_BUDGET_MS = 30L
+
+/** Sisi terpanjang salinan PixelCopy untuk strip blur; strip 140 px lebar, jadi 160 cukup. */
+private const val FAST_EDGE_COPY_MAX_SIDE = 160
+
+/**
+ * [frame] (gambar klip utuh dari PixelCopy) dipotong seperti yang tampil di view bila klip
+ * di-crop (cover). Klip portrait yang di-contain sudah sama dengan isi yang tampil.
+ */
+private fun cropToShown(
+    frame: Bitmap,
+    view: TextureView,
+    clipAspect: Float,
+    contentMode: CanvasContentMode,
+): Bitmap {
+    val contained = contentMode == CanvasContentMode.FIT_PORTRAIT && clipAspect > 0f && clipAspect < 1f
+    if (contained || view.width <= 0 || view.height <= 0 || frame.width < 2 || frame.height < 2) return frame
+    val viewAspect = view.width.toFloat() / view.height
+    val frameAspect = frame.width.toFloat() / frame.height
+    return if (frameAspect > viewAspect) {
+        val w = (frame.height * viewAspect).roundToInt().coerceIn(1, frame.width)
+        Bitmap.createBitmap(frame, (frame.width - w) / 2, 0, w, frame.height)
+    } else {
+        val h = (frame.width / viewAspect).roundToInt().coerceIn(1, frame.height)
+        Bitmap.createBitmap(frame, 0, (frame.height - h) / 2, frame.width, h)
+    }
+}
 
 /**
  * Sisi terpanjang frame yang disalin tiap frame selagi cover terbang ke/dari mini
@@ -365,7 +418,11 @@ internal fun AndroidCanvasArtworkPlayer(
             // see that object's doc for why this matters far more here than
             // it would for a clip played once.
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(CanvasCache.dataSourceFactory(OkHttpDataSource.Factory(Http.client))),
+                DefaultMediaSourceFactory(
+                    CanvasCache.dataSourceFactory(
+                        DefaultDataSource.Factory(context, OkHttpDataSource.Factory(Http.client)),
+                    ),
+                ),
             )
             .build()
             .apply {
@@ -376,6 +433,19 @@ internal fun AndroidCanvasArtworkPlayer(
                     .apply { CanvasPlaybackLimits.maxFrameRate?.let(::setMaxVideoFrameRate) }
                     .build()
             }
+    }
+
+    // Catat posisi tepat saat frame diambil, supaya klip tujuan mulai dari gambar yang sama.
+    DisposableEffect(frameGrab, canvas, player) {
+        val read = frameGrab?.grab
+        val marked: () -> ImageBitmap? = {
+            val position = player.currentPosition
+            read?.invoke()?.also { CanvasResume.markGrab(url, position) }
+        }
+        if (read != null) frameGrab.grab = marked
+        onDispose {
+            if (read != null && frameGrab.grab === marked) frameGrab.grab = read
+        }
     }
 
     DisposableEffect(player) {
@@ -460,8 +530,9 @@ internal fun AndroidCanvasArtworkPlayer(
     // regardless of playback state, so coming back from background always has
     // a surface ready and `onRenderedFirstFrame()` fires naturally.
     val foreground = rememberIsForeground()
-    LaunchedEffect(foreground, pausedForTransition) {
-        val play = foreground && !pausedForTransition
+    val flightMoving = coverFlightMoving()
+    LaunchedEffect(foreground, pausedForTransition, flightMoving) {
+        val play = foreground && !pausedForTransition && !flightMoving
         val afterTransition = gate.heldForTransition
         gate.heldForTransition = pausedForTransition
         // Held a moment longer on the way out of a transition, if asked: the
@@ -469,6 +540,8 @@ internal fun AndroidCanvasArtworkPlayer(
         // as part of the movement rather than as the clip.
         if (play && afterTransition && currentResumeDelayMs > 0L) delay(currentResumeDelayMs)
         player.playWhenReady = play
+        // Mundurkan ke frame yang sedang dibawa cover terbang.
+        if (flightMoving) CanvasResume.grabbedPosition(url)?.let { player.seekTo(it) }
     }
 
     // The frame on screen, kept for the caller to stand in for the clip while
@@ -562,10 +635,43 @@ internal fun AndroidCanvasArtworkPlayer(
         if (frameCapturePx <= 0) return@LaunchedEffect
         Log.d(TAG, "periodic frame refresh started, interval=$interval")
         if (!rendered) return@LaunchedEffect
+        // Jalur cepat (motion blur Apple Music, 42 ms): salin frame hasil decode lewat PixelCopy
+        // di render thread, hanya saat ada frame video baru. Tanpa getBitmap + setTransform di
+        // main thread, jadi tidak ada biaya capture yang memicu back-off sampai 1 detik.
+        if (interval <= FRAME_CAPTURE_FAST_INTERVAL_MS) {
+            var copiedFrames = gate.videoFrames
+            var lastNs = 0L
+            while (isActive) {
+                withFrameMillis { }
+                val view = textureView ?: continue
+                if (gate.videoFrames == copiedFrames) continue
+                val nowNs = System.nanoTime()
+                if (nowNs - lastNs < interval * 1_000_000L) continue
+                copiedFrames = gate.videoFrames
+                lastNs = nowNs
+                val raw = view.copyStill(
+                    player.videoSize,
+                    clipAspect,
+                    contentMode,
+                    alignPortraitTop,
+                    FAST_EDGE_COPY_MAX_SIDE,
+                ) ?: continue
+                currentOnFrameCaptured(cropToShown(raw, view, clipAspect, contentMode).asImageBitmap())
+            }
+            return@LaunchedEffect
+        }
         val maxWait = maxOf(interval, FRAME_CAPTURE_MAX_WAIT_MS)
         var wait = interval
+        // Biaya capture sebelumnya dikurangkan dari jeda, supaya periode nyata tetap
+        // sekitar interval (42 ms pada motion blur Apple), bukan interval + biaya capture.
+        var lastCostMs = 0L
+        val budgetMs = if (interval <= FRAME_CAPTURE_FAST_INTERVAL_MS) {
+            FRAME_CAPTURE_FAST_BUDGET_MS
+        } else {
+            FRAME_CAPTURE_BUDGET_MS
+        }
         while (isActive) {
-            delay(wait)
+            delay((wait - lastCostMs).coerceAtLeast(1L))
             // Waits for a real frame, so nothing is read back while the app is
             // in the background or the screen is off.
             withFrameMillis { }
@@ -579,7 +685,8 @@ internal fun AndroidCanvasArtworkPlayer(
                 Log.w(TAG, "periodic frame capture returned null")
             }
             // A slow readback stalls the main thread: back off instead of piling on.
-            wait = if (costMs > FRAME_CAPTURE_BUDGET_MS) (wait * 2).coerceAtMost(maxWait) else interval
+            lastCostMs = if (interval <= FRAME_CAPTURE_FAST_INTERVAL_MS) costMs else 0L
+            wait = if (costMs > budgetMs) (wait * 2).coerceAtMost(maxWait) else interval
         }
     }
 
@@ -763,7 +870,15 @@ internal fun AndroidCanvasArtworkPlayer(
             // moved — and re-setting the effect makes the node rebuild it.
             // Crop penuh tanpa fade bawah tidak punya margin transparan: opaque menghindari
             // buffer setengah transparan yang tampak sebagai garis hitam saat blur berubah.
-            val wantOpaque = contentMode == CanvasContentMode.CROP && bottomFade <= 0.001f
+            // FIT_PORTRAIT yang rasionya sama dengan view juga tanpa margin transparan, jadi
+            // buffer opaque juga di sini: buffer setengah transparan memunculkan garis tipis.
+            val fillsView = contentMode == CanvasContentMode.CROP ||
+                (
+                    contentMode == CanvasContentMode.FIT_PORTRAIT &&
+                        clipAspect > 0f && view.width > 0 && view.height > 0 &&
+                        kotlin.math.abs(clipAspect - view.width.toFloat() / view.height) < 0.01f
+                    )
+            val wantOpaque = fillsView && bottomFade <= 0.001f
             if (view.isOpaque != wantOpaque) view.isOpaque = wantOpaque
             val fill = fillProgress().coerceIn(0f, 1f)
             if (applied.transformDiffers(clipAspect, contentMode, alignPortraitTop, view.width, view.height, fill)) {
@@ -1278,34 +1393,39 @@ private fun mimeTypeOf(url: String): String? {
 /** The phone's decoder behind [CanvasArtworkPlayer] — see [PlayerHost.CanvasVideo]. */
 @Composable
 internal fun AndroidCanvasVideo(spec: CanvasVideoSpec, modifier: Modifier) {
-    AndroidCanvasArtworkPlayer(
-        canvas = spec.canvas,
-        isPlaying = spec.isPlaying,
-        modifier = modifier,
-        contentMode = spec.contentMode,
-        alignPortraitTop = spec.alignPortraitTop,
-        onAspectRatioChanged = spec.onAspectRatioChanged,
-        portraitRevealBounds = spec.portraitRevealBounds,
-        presentationAlpha = spec.presentationAlpha,
-        onRenderedChanged = spec.onRenderedChanged,
-        onFrameCaptured = spec.onFrameCaptured,
-        refreshFrameEveryMs = spec.refreshFrameEveryMs,
-        frameCapturePx = spec.frameCapturePx,
-        onCoverChanged = spec.onCoverChanged,
-        bottomFade = spec.bottomFade,
-        bottomFadeEndPx = spec.bottomFadeEndPx,
-        blurPx = spec.blurPx,
-        bottomFadeScale = spec.bottomFadeScale,
-        fillProgress = spec.fillProgress,
-        pausedForTransition = spec.pausedForTransition,
-        resumeDelayMs = spec.resumeDelayMs,
-        startPositionMs = spec.startPositionMs,
-        revealInstantly = spec.revealInstantly,
-        captureStill = spec.captureStill,
-        onStillCaptured = spec.onStillCaptured,
-        onResumed = spec.onResumed,
-        frameGrab = spec.frameGrab,
-    )
+    // Ganti klip = pemutar dan TextureView baru. Tanpa key, factory AndroidView dan listener
+    // ExoPlayer tetap menulis ke state klip lama, sehingga klip baru tidak pernah
+    // dianggap tampil sampai player ditutup dan dibuka lagi.
+    androidx.compose.runtime.key(spec.canvas) {
+        AndroidCanvasArtworkPlayer(
+            canvas = spec.canvas,
+            isPlaying = spec.isPlaying,
+            modifier = modifier,
+            contentMode = spec.contentMode,
+            alignPortraitTop = spec.alignPortraitTop,
+            onAspectRatioChanged = spec.onAspectRatioChanged,
+            portraitRevealBounds = spec.portraitRevealBounds,
+            presentationAlpha = spec.presentationAlpha,
+            onRenderedChanged = spec.onRenderedChanged,
+            onFrameCaptured = spec.onFrameCaptured,
+            refreshFrameEveryMs = spec.refreshFrameEveryMs,
+            frameCapturePx = spec.frameCapturePx,
+            onCoverChanged = spec.onCoverChanged,
+            bottomFade = spec.bottomFade,
+            bottomFadeEndPx = spec.bottomFadeEndPx,
+            blurPx = spec.blurPx,
+            bottomFadeScale = spec.bottomFadeScale,
+            fillProgress = spec.fillProgress,
+            pausedForTransition = spec.pausedForTransition,
+            resumeDelayMs = spec.resumeDelayMs,
+            startPositionMs = spec.startPositionMs,
+            revealInstantly = spec.revealInstantly,
+            captureStill = spec.captureStill,
+            onStillCaptured = spec.onStillCaptured,
+            onResumed = spec.onResumed,
+            frameGrab = spec.frameGrab,
+        )
+    }
 }
 
 /**

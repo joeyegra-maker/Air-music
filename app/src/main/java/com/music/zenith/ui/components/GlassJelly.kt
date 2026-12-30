@@ -12,6 +12,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -33,7 +40,11 @@ import kotlin.math.sign
  * bergoyang. "Reduce animation" mematikannya.
  */
 @Composable
-internal fun Modifier.glassJelly(pressScale: Float = GLASS_JELLY_PRESS): Modifier {
+internal fun Modifier.glassJelly(
+    pressScale: Float = GLASS_JELLY_PRESS,
+    /** Bentuk kaca tempat cahaya sentuh dipotong. */
+    lightShape: Shape = RoundedCornerShape(percent = 50),
+): Modifier {
     val reduce by AppSettings.reduceAnimation.collectAsState()
     val scope = rememberCoroutineScope()
     // press 0..1 = progres membesar; stX/stY = regangan tambahan (delta skala).
@@ -47,6 +58,7 @@ internal fun Modifier.glassJelly(pressScale: Float = GLASS_JELLY_PRESS): Modifie
     val growPx = with(density) { GLASS_JELLY_GROW.toPx() }
     val maxGrow = (pressScale - 1f).coerceAtLeast(0f)
     val releaseJob = remember { arrayOfNulls<Job>(1) }
+    val pointer = remember { mutableStateOf(Offset.Unspecified) }
     return this
         .pointerInput(reduce) {
             if (reduce) return@pointerInput
@@ -54,6 +66,7 @@ internal fun Modifier.glassJelly(pressScale: Float = GLASS_JELLY_PRESS): Modifie
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 releaseJob[0]?.cancel()
+                pointer.value = down.position
                 var lastUp = down.uptimeMillis
                 // Pegas lembut, overshoot kecil: membesar mengalir tanpa loncat.
                 scope.launch { press.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 450f)) }
@@ -66,6 +79,7 @@ internal fun Modifier.glassJelly(pressScale: Float = GLASS_JELLY_PRESS): Modifie
                     val change = event.changes.firstOrNull { it.id == down.id }
                     if (change != null) lastUp = change.uptimeMillis
                     if (change == null || !change.pressed) break
+                    pointer.value = change.position
                     if (change.isConsumed) continue
                     total += change.positionChange()
                     fun soft(d: Float): Float = if (abs(d) <= slop) 0f else (abs(d) - slop) * sign(d)
@@ -105,6 +119,24 @@ internal fun Modifier.glassJelly(pressScale: Float = GLASS_JELLY_PRESS): Modifie
             translationY = offY.value
             scaleX = 1f + p * minOf(maxGrow, growPx / w) + stX.value
             scaleY = 1f + p * minOf(maxGrow, growPx / h) + stY.value
+        }
+        .drawWithContent {
+            drawContent()
+            // Cahaya putih lembut di titik sentuh, di dalam bentuk kaca.
+            val s = press.value.coerceIn(0f, 1f)
+            val at = pointer.value
+            if (s > 0f && size.width > 0f && size.height > 0f) {
+                val focus = if (at == Offset.Unspecified) center else at
+                val reach = maxOf(size.width, size.height).coerceIn(40.dp.toPx(), 180.dp.toPx())
+                drawOutline(
+                    outline = lightShape.createOutline(size, layoutDirection, this),
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.20f * s), Color.Transparent),
+                        center = focus,
+                        radius = reach,
+                    ),
+                )
+            }
         }
 }
 

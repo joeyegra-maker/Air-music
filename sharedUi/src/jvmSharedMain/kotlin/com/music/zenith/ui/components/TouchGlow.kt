@@ -12,11 +12,49 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+
+/**
+ * Glow Liquid Glass untuk panel, popup dan drawer: cahaya yang mengikuti jari
+ * ([touchGlow] dengan jangkauan lebih luas dan lebih kuat), ditambah inner glow
+ * di tepi dalam (terang di atas, meredup ke bawah) dan kilau tipis dari atas.
+ * Taruh setelah clip bentuknya. [tint] mewarnai glow jari, misalnya dari artwork.
+ */
+@Composable
+fun Modifier.glassGlow(
+    shape: Shape,
+    tint: Color = Color.White,
+    strength: Float = 1f,
+): Modifier {
+    val glowing = touchGlow(radius = 170.dp, strength = 2f * strength, color = tint)
+    // Kaca frost sudah membawa rim nav bar; rim tambahan membuatnya beda dari menu.
+    if (com.music.zenith.ui.player.LocalPlayerFrost.current != null) return glowing
+    return glowing.drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.07f * strength),
+                0.45f to Color.Transparent,
+            ),
+        )
+        drawOutline(
+            outline = shape.createOutline(size, layoutDirection, this),
+            brush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.30f * strength),
+                0.40f to Color.White.copy(alpha = 0.07f * strength),
+                1f to Color.White.copy(alpha = 0.16f * strength),
+            ),
+            style = Stroke(width = 3.dp.toPx()),
+        )
+    }
+}
 
 /**
  * A soft light that follows a finger across a surface. One modifier for every

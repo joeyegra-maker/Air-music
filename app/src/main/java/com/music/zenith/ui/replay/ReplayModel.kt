@@ -65,7 +65,7 @@ class ReplayState(
  */
 @Composable
 fun rememberReplayState(active: Boolean): Pair<ReplayState, (ReplayPeriod) -> Unit> {
-    var period by rememberSaveable { mutableStateOf(ReplayPeriod.THIS_YEAR) }
+    var period by rememberSaveable { mutableStateOf(ReplayPeriod.ALL_TIME) }
     var summary by remember { mutableStateOf<ReplaySummary?>(null) }
     var loading by remember { mutableStateOf(true) }
     var memberSince by remember { mutableStateOf<String?>(null) }
@@ -139,6 +139,8 @@ fun ReplaySummary.storyHeadline(context: Context, page: ReplayStoryPage): List<H
     ReplayStoryPage.SONGS -> context.twoPart(R.string.replay_story_songs_a, R.string.replay_story_songs_b)
     ReplayStoryPage.ALBUMS -> context.twoPart(R.string.replay_story_albums_a, R.string.replay_story_albums_b)
     ReplayStoryPage.GENRES -> context.twoPart(R.string.replay_story_personality_a, R.string.replay_story_personality_b)
+    ReplayStoryPage.DISCOVERY -> context.twoPart(R.string.replay_story_discovery_a, R.string.replay_story_discovery_b)
+    ReplayStoryPage.JOURNEY -> context.twoPart(R.string.replay_story_journey_a, R.string.replay_story_journey_b)
     ReplayStoryPage.SUMMARY -> context.twoPart(R.string.replay_story_final_a, R.string.replay_story_final_b)
     ReplayStoryPage.HABITS -> habitsHeadline(context)
 }
@@ -169,14 +171,6 @@ fun ReplayPeriod.localizedChip(context: Context): String = when (this) {
     ReplayPeriod.ALL_TIME -> context.getString(R.string.all_time)
 }
 
-/** The period picker's short name for each stretch — see `PeriodPicker`. */
-fun ReplayPeriod.localizedTab(context: Context): String = when (this) {
-    ReplayPeriod.THIS_WEEK -> context.getString(R.string.replay_period_weekly)
-    ReplayPeriod.THIS_MONTH -> context.getString(R.string.replay_period_monthly)
-    ReplayPeriod.THIS_YEAR -> context.getString(R.string.replay_period_yearly)
-    ReplayPeriod.ALL_TIME -> context.getString(R.string.replay_period_lifetime)
-}
-
 fun ReplaySummary.localizedLabel(context: Context): String = when (period) {
     ReplayPeriod.THIS_WEEK -> "This week"
     ReplayPeriod.THIS_MONTH -> DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
@@ -203,6 +197,8 @@ fun ReplaySummary.storyArtwork(page: ReplayStoryPage): String? {
         ReplayStoryPage.SONGS -> songs.firstOrNull()?.song?.thumbnailUrl
         ReplayStoryPage.ARTISTS -> artists.firstOrNull()?.artworkUrl
         ReplayStoryPage.ALBUMS -> albums.firstOrNull()?.artworkUrl
+        ReplayStoryPage.DISCOVERY -> newArtists.firstOrNull()?.artworkUrl
+        ReplayStoryPage.JOURNEY -> monthly.maxByOrNull { it.ms }?.art
         else -> null
     }
     if (pinned != null) return pinned
@@ -231,8 +227,10 @@ fun storyHue(page: ReplayStoryPage): Float = when (page) {
     ReplayStoryPage.ARTISTS -> 145f
     ReplayStoryPage.ALBUMS -> 195f
     ReplayStoryPage.GENRES -> 240f
-    ReplayStoryPage.HABITS -> 285f
-    ReplayStoryPage.SUMMARY -> 325f
+    ReplayStoryPage.DISCOVERY -> 275f
+    ReplayStoryPage.JOURNEY -> 305f
+    ReplayStoryPage.HABITS -> 340f
+    ReplayStoryPage.SUMMARY -> 15f
 }
 
 enum class ReplayPersonalityKind { NIGHT_EXPLORER, MELODIC_DREAMER, SONIC_ADVENTURER, RHYTHM_SEEKER }
@@ -316,25 +314,19 @@ fun ReplaySummary.averageMsPerDay(): Long {
     return totalMs / days.coerceAtLeast(1L)
 }
 
-/** The label for the month or year being browsed; empty for periods that are not stepped. */
-fun ReplayPeriod.anchorLabel(anchor: LocalDate): String = when (this) {
-    ReplayPeriod.THIS_MONTH -> DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
-        .format(anchor)
-        .replaceFirstChar { it.titlecase(Locale.getDefault()) }
-    ReplayPeriod.THIS_YEAR -> anchor.year.toString()
-    else -> ""
-}
-
-/** [anchor] moved [delta] months or years, landing on the first day of that month or year. */
-fun ReplayPeriod.stepAnchor(anchor: LocalDate, delta: Long): LocalDate = when (this) {
-    ReplayPeriod.THIS_MONTH -> anchor.withDayOfMonth(1).plusMonths(delta)
-    ReplayPeriod.THIS_YEAR -> anchor.withDayOfYear(1).plusYears(delta)
-    else -> anchor
-}
+/**
+ * Whether the full-year Replay of [year] can be opened yet.
+ *
+ * Like Apple Music, the yearly Replay is not shown while the year is still
+ * running: it unlocks on 30 November of that year, and every earlier year is
+ * always open. Months and All time are not affected.
+ */
+fun replayYearOpen(year: Int, today: LocalDate = LocalDate.now()): Boolean =
+    year < today.year || (year == today.year && !today.isBefore(LocalDate.of(year, 11, 30)))
 
 /** Which page of the story view something opens onto. */
 enum class ReplayStoryPage {
-    INTRO, MINUTES, ARTISTS, SONGS, ALBUMS, GENRES, HABITS, SUMMARY;
+    INTRO, MINUTES, ARTISTS, SONGS, ALBUMS, GENRES, DISCOVERY, JOURNEY, HABITS, SUMMARY;
 
     companion object {
         val ordered: List<ReplayStoryPage> = entries
@@ -462,6 +454,28 @@ fun ReplaySummary.genreRows(limit: Int): List<ReplayRow> =
             plays = entry.plays,
         )
     }
+
+/** Artists first heard in this period, in the shape the charts are drawn in. */
+fun ReplaySummary.newArtistRows(limit: Int): List<ReplayRow> =
+    newArtists.take(limit).mapIndexed { index, entry ->
+        ReplayRow(
+            key = entry.title,
+            rank = index + 1,
+            title = entry.title,
+            subtitle = null,
+            artworkUrl = entry.artworkUrl,
+            ms = entry.ms,
+            plays = entry.plays,
+        )
+    }
+
+/** A `YYYY-MM` month named in the device's language, "March" or, short, "Mar". */
+fun monthLabel(month: String, full: Boolean): String = runCatching {
+    YearMonth.parse(month).month.getDisplayName(
+        if (full) java.time.format.TextStyle.FULL else java.time.format.TextStyle.SHORT,
+        Locale.getDefault(),
+    ).replaceFirstChar { it.titlecase(Locale.getDefault()) }
+}.getOrDefault(month)
 
 /** One of the Replay headline cards shown on Library and inside Replay. */
 data class ReplayHeroCard(

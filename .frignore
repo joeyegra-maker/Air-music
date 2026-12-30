@@ -43,3 +43,4 @@ te_download">다운로드 삭제</string>
 fades and drop chevron
 import androidx.compose.ui.unit.LayoutDirection
 private const val LYRIC_FADE_MAX_MS = 700f
+q

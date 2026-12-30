@@ -23,6 +23,8 @@
     <string name="home">Beranda</string>
     <string name="play">Putar</string>
     <string name="explore">Baru</string>
+    <string name="radio">Radio</string>
+    <string name="radio_unavailable">Tidak dapat memuat stasiun radio</string>
     <string name="listen_now">Dengarkan Sekarang</string>
     <string name="downloads">Unduhan</string>
     <string name="downloaded_songs">Lagu yang diunduh</string>
@@ -145,6 +147,7 @@
     <string name="work_out_genres">Hitung genre</string>
     <string name="export_data">Ekspor data</string>
     <string name="export_data_subtitle">Pengaturan dan riwayat mendengarkan, sebagai satu file JSON</string>
+
     <string name="import_data">Impor data</string>
     <string name="import_data_subtitle">Mengganti pengaturan dan riwayat di perangkat ini</string>
     <string name="import_backup_title">Impor cadangan?</string>
@@ -222,6 +225,34 @@
     <string name="audio_quality">Kualitas audio</string>
     <string name="settings_header_account">Akun</string>
     <string name="settings_header_general">Umum</string>
+    <string name="settings_section_audio">Audio</string>
+    <string name="settings_section_playing">Pemutaran</string>
+    <string name="settings_section_library">Koleksi &amp; penyimpanan</string>
+    <string name="settings_cat_sound">Suara &amp; efek</string>
+    <string name="settings_cat_transitions">Transisi lagu</string>
+    <string name="settings_cat_output">Output audio &amp; DAC</string>
+    <string name="settings_cat_lyrics">Lirik</string>
+    <string name="settings_cat_home">Beranda &amp; navigasi</string>
+    <string name="settings_group_quality">Kualitas</string>
+    <string name="settings_group_save_location">Lokasi simpan</string>
+    <string name="settings_group_automatic">Unduh otomatis</string>
+    <string name="settings_group_volume">Perataan volume</string>
+    <string name="settings_group_effects">Efek</string>
+    <string name="settings_group_video">Pencocokan versi</string>
+    <string name="settings_group_autoplay">Video musik</string>
+    <string name="settings_group_home">Beranda</string>
+    <string name="settings_group_navigation">Bilah navigasi</string>
+    <string name="settings_group_video_covers">Sampul video</string>
+    <string name="settings_group_cover_animation">Animasi sampul</string>
+    <string name="settings_group_cover_view">Tampilan sampul</string>
+    <string name="settings_group_theme">Tema &amp; gaya</string>
+    <string name="settings_group_artist">Tanda tangan artis</string>
+    <string name="settings_group_cleanup">Bersihkan</string>
+    <string name="settings_group_backup">Cadangan</string>
+    <string name="settings_group_behavior">Kontrol &amp; perilaku</string>
+    <string name="settings_group_player_display">Tampilan pemutar</string>
+    <string name="settings_group_player_background">Latar pemutar</string>
+    <string name="settings_group_diagnostics">Diagnostik</string>
     <string name="playback">Pemutaran</string>
     <string name="appearance">Tampilan</string>
     <string name="storage">Penyimpanan</string>
@@ -290,6 +321,10 @@
     <string name="pause_on_zero_volume_subtitle">Menjeda pemutaran otomatis saat volume media diturunkan sampai 0</string>
     <string name="hide_status_bar_in_player">Sembunyikan bilah status di pemutar</string>
     <string name="hide_status_bar_in_player_subtitle">Menyembunyikan jam, baterai, dan ikon notifikasi saat pemutar utama terbuka</string>
+    <string name="keep_screen_on">Biarkan layar menyala</string>
+    <string name="keep_screen_on_subtitle">Layar tetap menyala selama Sedang Diputar terbuka; batas waktu layar perangkat tidak berubah</string>
+    <string name="auto_play_on_bluetooth_connection">Putar otomatis saat Bluetooth tersambung</string>
+    <string name="auto_play_on_bluetooth_connection_subtitle">Melanjutkan pemutaran saat headphone atau speaker Bluetooth tersambung, kecuali Anda menjedanya sendiri</string>
     <string name="hide_song_status">Sembunyikan status lagu</string>
     <string name="hide_song_status_subtitle">Menyembunyikan teks “Diputar dari” atau “Diputar oleh” di pemutar utama</string>
     <string name="off">Nonaktif</string>
@@ -419,6 +454,8 @@
     <string name="who_can_see_it">Siapa yang dapat melihatnya</string>
     <string name="about_artist">Tentang artis</string>
     <string name="about_album">Tentang album</string>
+    <string name="artist_stat_listeners">Pendengar bulanan</string>
+    <string name="artist_stat_subscribers">Subscriber</string>
     <string name="nothing_matches">Tidak ada yang cocok dengan “%1$s”</string>
     <string name="close_search">Tutup pencarian</string>
     <string name="less">Lebih sedikit</string>
@@ -552,7 +589,6 @@
         <item quantity="other">%1$d menit</item>
     </plurals>
     <string name="biggest_day_note">Hari terbesar Anda adalah %1$s dengan %2$s waktu mendengarkan.</string>
-    <string name="close_replay">Tutup Replay</string>
     <string name="replay_brand">Zenith Replay</string>
     <string name="replay_story_intro_a">Tahun Anda\n</string>
     <string name="replay_story_intro_b">dalam musik.</string>
@@ -572,12 +608,18 @@
     <string name="replay_story_final_a">Setiap lagu </string>
     <string name="replay_story_final_b">punya cerita.</string>
     <string name="replay_story_final_sub">Ini milik Anda.</string>
+    <string name="replay_story_discovery_a">Anda menemukan </string>
+    <string name="replay_story_discovery_b">favorit baru.</string>
+    <string name="replay_story_journey_a">Tahun Anda, </string>
+    <string name="replay_story_journey_b">bulan demi bulan.</string>
+    <string name="replay_kicker_discovery">Artis baru yang Anda temukan</string>
+    <string name="replay_kicker_journey">Perjalanan mendengarkan Anda</string>
+    <string name="replay_stat_new_artists">Artis baru</string>
     <string name="replay_total_minutes">Total menit mendengarkan</string>
     <string name="replay_stat_hours">Jam</string>
     <string name="replay_stat_per_day">Per hari</string>
     <string name="replay_stat_busiest">Hari tersibuk</string>
     <string name="replay_kicker_top_artist">Artis teratas Anda</string>
-    <string name="replay_kicker_personality">Kepribadian musik Anda</string>
     <string name="replay_share_of_listening">%1$d%% dari semua yang Anda putar</string>
     <string name="replay_persona_night_title">Si Penjelajah Malam</string>
     <string name="replay_persona_night_desc">Waktu mendengarkan terbaik Anda ada setelah gelap, saat dunia sepi dan musik terasa lebih keras.</string>
@@ -596,7 +638,6 @@
     <string name="replay_stat_plays">Putaran</string>
     <string name="replay_stat_songs">Lagu</string>
     <string name="replay_stat_artists">Artis</string>
-    <string name="replay_stat_albums">Album</string>
     <string name="replay_stat_night">Larut malam</string>
     <string name="replay_stat_repeat">Putaran/lagu</string>
     <string name="couldnt_draw_picture">Tidak dapat membuat gambar</string>
@@ -736,11 +777,18 @@
         <item quantity="other">%1$d bulan mendengarkan</item>
     </plurals>
     <string name="no_local_albums">Belum ada yang termasuk album atau playlist di sini. Unduh album atau playlist lengkap dan akan muncul di sini.</string>
-    <string name="play_your_replay">Putar Replay Anda</string>
+    <string name="replay_minutes_amount">%1$s menit</string>
+    <string name="replay_head_since">Anda telah mendengarkan lebih dari %1$s sejak %2$s.</string>
+    <string name="replay_head_in">Anda telah mendengarkan lebih dari %1$s pada %2$s.</string>
+    <string name="replay_head_week">Anda telah mendengarkan lebih dari %1$s minggu ini.</string>
+    <string name="replay_section_artists">Artis teratas Anda · %1$s</string>
+    <string name="replay_section_songs">Lagu teratas Anda · %1$s</string>
+    <string name="replay_section_albums">Album teratas Anda · %1$s</string>
     <string name="counted_on_device_with_zenith">Dihitung di perangkat ini dengan Zenith</string>
     <string name="this_month">Bulan ini</string>
     <string name="this_year">Tahun ini</string>
     <string name="all_time">Sepanjang waktu</string>
+    <string name="replay_preparing_audio">Menyiapkan Replay…</string>
 
     <!-- Listen together -->
     <string name="listen_together">Dengar bersama</string>
@@ -869,6 +917,27 @@
     <string name="automix_performance">Performa Automix</string>
 
     <string name="automix_performance_subtitle">Mengatur seberapa banyak CPU yang dapat digunakan analisis latar belakang</string>
+    <string name="automix_length">Panjang mix</string>
+    <string name="automix_length_auto">Otomatis</string>
+    <string name="automix_length_auto_subtitle">Automix memilih panjang untuk tiap pasangan lagu</string>
+    <string name="automix_length_short">8 bar</string>
+    <string name="automix_length_short_subtitle">Campuran lebih rapat sepanjang 8 bar</string>
+    <string name="automix_length_long">16 bar</string>
+    <string name="automix_length_long_subtitle">Campuran panjang dan halus sepanjang 16 bar</string>
+    <string name="automix_style">Gaya mix</string>
+    <string name="automix_style_subtitle">Mengatur cara Automix mencampur dua lagu</string>
+    <string name="automix_style_auto">Otomatis</string>
+    <string name="automix_style_auto_subtitle">Blend beat-match atau filter, dipilih untuk tiap pasangan lagu</string>
+    <string name="automix_style_filter">Sapuan filter</string>
+    <string name="automix_style_filter_subtitle">Lagu keluar menutup di balik filter low-pass</string>
+    <string name="automix_style_crossfade">Crossfade</string>
+    <string name="automix_style_crossfade_subtitle">Fade equal-power biasa, tanpa beat-match</string>
+    <string name="automix_style_blend">Blend</string>
+    <string name="automix_style_blend_subtitle">Blend beat-match dengan pertukaran bass, bila tempo kedua lagu cocok</string>
+    <string name="mix_edit_transition">Edit transisi</string>
+    <string name="mix_edit_transition_hint">Panjang, gaya, dan titik dalam satu halaman</string>
+    <string name="mix_button">Mix</string>
+    <string name="automix_custom_footer">Panjang atau gaya tetap menggantikan loop mix. Pasangan yang tidak muat dengan panjang tetap kembali ke Otomatis.</string>
 
     <string name="automix_performance_warning">Performa lebih tinggi menganalisis lebih cepat tetapi menggunakan lebih banyak baterai.</string>
 
@@ -877,6 +946,16 @@
     <string name="blur_unfocused_lyrics_subtitle">Menjaga fokus pada baris saat ini</string>
 
     <string name="liquid_flow">LiquidFlow</string>
+    <string name="glow_wave">Lumina</string>
+    <string name="keep_video_mode">Pertahankan mode video</string>
+    <string name="keep_video_mode_subtitle">Lagu berikutnya ikut jadi video. Lebih boros kuota</string>
+    <string name="artist_page_dark">Halaman artis gelap</string>
+    <string name="artist_page_dark_subtitle">Halaman artis tetap gelap saat mode terang</string>
+    <string name="lyric_effects">Efek lirik</string>
+    <string name="lyric_effects_default">Bawaan</string>
+    <string name="lumina_flow">Lumina Flow</string>
+    <string name="lumina_flow_subtitle">Gerak huruf LiquidFlow dengan glow dan fokus Lumina</string>
+    <string name="glow_wave_subtitle">Kata yang ditahan membesar dan bercahaya, diadaptasi dari Morphe</string>
 
     <string name="liquid_flow_subtitle">Sapuan kata yang halus dengan efek Motion. Saat mati, memakai efek lirik bawaan</string>
     <string name="lyrics_sparkle">Kilauan lirik</string>
@@ -1400,10 +1479,6 @@
     <string name="show_queue_history_subtitle">Menampilkan hingga 25 lagu yang sudah diputar di atas “Sedang diputar” di antrean</string>
     <string name="not_enough_this_week">Putar beberapa lagu lagi minggu ini untuk membuka Replay Anda.</string>
     <string name="replay_this_week">Minggu ini</string>
-    <string name="replay_period_weekly">Mingguan</string>
-    <string name="replay_period_monthly">Bulanan</string>
-    <string name="replay_period_yearly">Tahunan</string>
-    <string name="replay_period_lifetime">Sepanjang masa</string>
     <string name="onboarding_title">Jutaan lagu, streaming di Zenith</string>
     <string name="onboarding_name_prompt">Anda ingin dipanggil apa?</string>
     <string name="onboarding_name_hint">Nama Anda</string>
@@ -1452,6 +1527,16 @@
     <string name="glass_clarity_clear">Jernih</string>
     <string name="glass_clarity_balanced">Seimbang</string>
     <string name="glass_clarity_frosted">Buram es</string>
+    <string name="glass_section_popup">Kaca popup</string>
+    <string name="glass_popup_edit_dark">Atur mode gelap</string>
+    <string name="glass_popup_editing_light">Sedang mengatur preset mode terang</string>
+    <string name="glass_popup_editing_dark">Sedang mengatur preset mode gelap</string>
+    <string name="glass_footer_popup">Hanya berlaku untuk menu dan popup. Bilah navigasi tidak terpengaruh.</string>
+    <string name="glass_popup_clarity">Kejernihan popup</string>
+    <string name="glass_popup_blur">Blur popup</string>
+    <string name="glass_popup_tint">Tint popup</string>
+    <string name="glass_popup_shade">Kegelapan popup</string>
+    <string name="glass_popup_reset">Atur ulang kaca popup</string>
     <string name="glass_settings">Pengaturan Kaca Cair</string>
     <string name="glass_settings_subtitle">Blur, refraksi, tepi pelangi, warna, bayangan, dan lainnya</string>
     <string name="glass_enable_hint">Aktifkan Kaca Cair untuk memakai pengaturan ini.</string>
@@ -1534,7 +1619,10 @@
     <string name="clear_image_cache_title">Bersihkan cache gambar?</string>
     <string name="clear_image_cache_warning">Semua sampul album yang tersimpan akan dihapus. Sampul akan diunduh lagi saat dibutuhkan.</string>
     <string name="show_listen_together_tab">Tampilkan tab Dengar bersama</string>
-    <string name="show_listen_together_tab_subtitle">Menambahkan tab Bersama di bilah navigasi, di kanan Explore</string>
+    <string name="show_listen_together_tab_subtitle">Menambahkan tab Bersama di bilah navigasi, di kanan Explore. Hanya satu dari tab Radio atau Bersama yang bisa aktif</string>
+    <string name="experimental">Eksperimental</string>
+    <string name="show_radio_tab">Tampilkan tab Radio</string>
+    <string name="show_radio_tab_subtitle">Menambahkan tab Radio di bilah navigasi. Hanya satu dari tab Radio atau Bersama yang bisa aktif</string>
     <string name="search_tab_separate">Pisahkan tab Search</string>
     <string name="search_tab_separate_subtitle">Aktif, Search jadi lingkaran terpisah di samping bilah tab. Nonaktif, Search jadi salah satu dari empat tab di dalam bilah, seperti iOS</string>
     <string name="show_listen_together_button_subtitle">Jika nonaktif, pemutar hanya menampilkan tombol output audio di antara lirik dan antrean</string>

@@ -58,14 +58,14 @@ fun Modifier.thumbnailBorder(shape: Shape): Modifier = composed {
 }
 
 /**
- * A song title with the catalogue-standard explicit badge before it, so the
- * mark sits in the same place on every row however long the title runs.
+ * A song title with the catalogue-standard explicit badge after it, so the
+ * mark stays visible at the end of the row however long the title runs.
  *
  * The badge is drawn in the secondary line's colour — the artist's — rather
  * than the title's, as Apple Music draws it; [badgeColor] is that colour. With
  * [fadeOverflow] a title too long for its line fades out at its end, as Apple's
  * players let it, rather than ending in an ellipsis, as its lists do. Either
- * way the badge keeps its place ahead of whatever of the title is shown.
+ * way the badge keeps its place right after whatever of the title is shown.
  */
 @Composable
 fun ExplicitSongTitle(
@@ -75,10 +75,14 @@ fun ExplicitSongTitle(
     modifier: Modifier = Modifier,
     badgeColor: Color = color,
     fadeOverflow: Boolean = false,
+    /** Badge di kiri judul (halaman queue) alih-alih di kanan. */
+    badgeFirst: Boolean = false,
+    /** Ukuran badge relatif terhadap standar. */
+    badgeScale: Float = 1f,
 ) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (song.isExplicit == true) {
-            ExplicitBadge(badgeColor)
+        if (badgeFirst && song.isExplicit == true) {
+            ExplicitBadge(badgeColor, scale = badgeScale)
             Spacer(Modifier.width(6.dp))
         }
         if (fadeOverflow) {
@@ -92,6 +96,10 @@ fun ExplicitSongTitle(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
+        }
+        if (!badgeFirst && song.isExplicit == true) {
+            Spacer(Modifier.width(6.dp))
+            ExplicitBadge(badgeColor)
         }
     }
 }
@@ -258,12 +266,12 @@ val LINE_FADE = 36.dp
  * tile, never what's under it.
  */
 @Composable
-fun ExplicitBadge(color: Color, modifier: Modifier = Modifier) {
+fun ExplicitBadge(color: Color, modifier: Modifier = Modifier, scale: Float = 1f) {
     val measurer = rememberTextMeasurer()
     // W800, the Bold cut in this app's family: a step up from the Semibold
     // the label's Bold draws. No tracking, which sat the letter left of centre.
     val style = MaterialTheme.typography.labelSmall.copy(
-        fontSize = BADGE_LETTER_SIZE,
+        fontSize = BADGE_LETTER_SIZE * scale,
         fontWeight = FontWeight.W800,
         letterSpacing = 0.sp,
     )
@@ -277,7 +285,7 @@ fun ExplicitBadge(color: Color, modifier: Modifier = Modifier) {
             .size(side)
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
     ) {
-        drawRoundRect(color = color, cornerRadius = CornerRadius(2.dp.toPx()))
+        drawRoundRect(color = color, cornerRadius = CornerRadius(2.dp.toPx() * scale))
         drawText(
             textLayoutResult = letter,
             // Centred on the capital's own height rather than on its line box,
@@ -296,6 +304,14 @@ fun ExplicitBadge(color: Color, modifier: Modifier = Modifier) {
  * 0.52, measured off Apple Music's — which with SF Pro's capital height, 0.705
  * of the size, makes the tile about the 13dp it has always been.
  */
-private val BADGE_LETTER_SIZE = 9.5.sp
+private val BADGE_LETTER_SIZE = 10.5.sp
 private const val BADGE_CAP_SHARE = 0.52f
 private const val CAP_HEIGHT = 0.705f
+
+/** The side of [ExplicitBadge]'s tile, for callers that need its width before it is drawn. */
+@Composable
+fun explicitBadgeSide(): androidx.compose.ui.unit.Dp {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val capPx = with(density) { BADGE_LETTER_SIZE.toPx() } * CAP_HEIGHT
+    return with(density) { (capPx / BADGE_CAP_SHARE).toDp() }
+}

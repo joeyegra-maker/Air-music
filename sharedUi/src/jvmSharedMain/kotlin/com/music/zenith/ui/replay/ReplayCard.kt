@@ -138,25 +138,6 @@ fun ReplayCreditCard(
 }
 
 /**
- * A rank badge. Number one is the accent; the rest are quiet, because a chart
- * where every position shouts has no first place.
- */
-@Composable
-fun RankBadge(rank: Int, accent: Color, modifier: Modifier = Modifier) {
-    Text(
-        text = rank.toString(),
-        style = if (rank == 1) {
-            MaterialTheme.typography.titleLarge
-        } else {
-            MaterialTheme.typography.titleMedium
-        },
-        fontWeight = FontWeight.W800,
-        color = if (rank == 1) accent else Color.White.copy(alpha = 0.45f),
-        modifier = modifier.width(28.dp),
-    )
-}
-
-/**
  * A stand-in cover for a row that has no artwork — a genre, which is a word
  * rather than a release. Its initial on a colour derived from the word itself,
  * so the same genre is the same colour every time the page is opened.

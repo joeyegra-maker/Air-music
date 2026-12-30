@@ -758,20 +758,45 @@ object Downloads {
     private val recordLock = Any()
 
     /** Returns all downloaded songs whose files still exist on disk. */
-    suspend fun getDownloadedSongs(context: Context): List<Song> = withContext(Dispatchers.IO) {
+    suspend fun getDownloadedSongs(
+        context: Context,
+        limit: Int = Int.MAX_VALUE,
+        verify: Boolean = true,
+    ): List<Song> = withContext(Dispatchers.IO) {
         val metaMap = _savedMetadata.value
         val result = mutableListOf<Song>()
         val seenUris = mutableSetOf<String>()
         val migratedAddedByUri = mutableMapOf<String, Long>()
         val migratedFormatByUri = mutableMapOf<String, String>()
 
-        for ((_, meta) in metaMap) {
+        // A limited read is the first paint of the Downloads page: newest
+        // first, and it stops as soon as enough files have been verified.
+        val entries = if (limit == Int.MAX_VALUE) {
+            metaMap.entries.toList()
+        } else {
+            metaMap.entries.sortedByDescending { it.value.dateAddedSeconds ?: 0L }
+        }
+
+        // Each check is a separate round trip to the file provider, so a big
+        // library is verified across threads instead of one file at a time.
+        val verified = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        if (!verify) {
+            // First paint: trust the record, a later verified read corrects it.
+            entries.forEach { verified[it.value.uri] = true }
+        } else if (limit == Int.MAX_VALUE) {
+            entries.map { it.value.uri }.distinct().parallelStream().forEach { raw ->
+                verified[raw] = DownloadStore.exists(context, raw.toUri())
+            }
+        }
+
+        for ((_, meta) in entries) {
+            if (result.size >= limit) break
             // A downloaded music video and the catalogue track it resolved to
             // are deliberately recorded as two ids for one file. Verify and
             // materialise that file once, not once per alias.
             if (!seenUris.add(meta.uri)) continue
             val uri = meta.uri.toUri()
-            if (DownloadStore.exists(context, uri)) {
+            if (verified[meta.uri] ?: DownloadStore.exists(context, uri)) {
                 val fileModifiedMillis = uri.takeIf { it.scheme == "file" }
                     ?.path
                     ?.let(::File)
@@ -846,7 +871,8 @@ object Downloads {
             val metadataByUri = metadata.values.associateBy { it.uri }
             val seenUris = HashSet<String>()
 
-            record.videoIds.mapNotNull { videoId ->
+            val migratedFormatByUri = mutableMapOf<String, String>()
+            val songs = record.videoIds.mapNotNull { videoId ->
                 val uriString = saved[videoId] ?: metadata[videoId]?.uri ?: return@mapNotNull null
                 if (!seenUris.add(uriString)) return@mapNotNull null
                 val uri = uriString.toUri()
@@ -876,11 +902,28 @@ object Downloads {
                     durationText = meta.durationText,
                     albumName = meta.albumName,
                     localUri = uriString,
-                    downloadFormat = meta.downloadFormat ?: legacyYoutubeDownloadBadge(context, uri),
+                    downloadFormat = meta.downloadFormat
+                        ?: legacyYoutubeDownloadBadge(context, uri)?.also {
+                            migratedFormatByUri[uriString] = it
+                        },
                     localDateAddedSeconds = dateAddedSeconds,
                     localDateModifiedSeconds = dateModifiedSeconds,
                 )
             }
+            // Simpan format yang baru terbaca, supaya file tidak dibuka lagi lain kali.
+            if (migratedFormatByUri.isNotEmpty()) {
+                this@Downloads.record(
+                    saved = { it },
+                    meta = { current ->
+                        current.mapValues { (_, item) ->
+                            item.copy(
+                                downloadFormat = item.downloadFormat ?: migratedFormatByUri[item.uri],
+                            )
+                        }
+                    },
+                )
+            }
+            songs
         }
 
     private fun String.toUri(): Uri = Uri.parse(this)

@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import kotlin.math.max
 
@@ -56,6 +57,9 @@ object MediaTagger {
     private const val FLAC_HEAD_BYTES = 16 * 1024 * 1024
 
     private const val COPY_BUFFER = 64 * 1024
+
+    /** A `moov` larger than this is not read into memory; see [tagMp4Streaming]. */
+    private const val MP4_MOOV_LIMIT = 64L * 1024 * 1024
 
     /**
      * The containers there is a tagger for.
@@ -212,10 +216,16 @@ object MediaTagger {
         val plain = lyrics?.plain
         val words = lyrics?.enhanced
 
-        // FLAC is the format worth not doing in memory, and the only one that
-        // can be done any other way — see [tagFlacStreaming].
+        // FLAC and a progressive M4A are the formats that can be done without
+        // holding the file — see [tagFlacStreaming] and [tagMp4Streaming]. The
+        // rest, and whatever those two decline, go through memory below.
         if (extension == "flac" &&
             tagFlacStreaming(context, uri, track, plain, words, artwork)
+        ) {
+            return
+        }
+        if (extension == "m4a" &&
+            tagMp4Streaming(context, uri, track, plain, words, artwork)
         ) {
             return
         }
@@ -340,6 +350,132 @@ object MediaTagger {
             Log.w(TAG, "streaming flac tag failed for ${track.videoId}: ${it.message}")
             temp.delete()
         }.getOrDefault(false)
+    }
+
+    /**
+     * Tag a progressive M4A without ever holding it in memory.
+     *
+     * Only `moov` has to be read: it grows by the new `udta`, and the sample
+     * offsets past it are bumped by [Mp4Tagger.tagMoov]. Every other box is
+     * copied through as it comes, so the ceiling is `moov` plus one 64kB buffer
+     * rather than three copies of the file.
+     *
+     * A fragmented file (a `moof` or `sidx` at the top level) needs [Mp4Sidx],
+     * which does want the whole file, so it is left to the in-memory path, as is
+     * anything this does not recognise.
+     *
+     * @return true when the file has been rewritten. False asks the caller to
+     *   fall back, and is safe at any point: the original is untouched until the
+     *   finished copy replaces it in one move.
+     */
+    private fun tagMp4Streaming(
+        context: Context,
+        uri: Uri,
+        track: Song,
+        lyrics: String?,
+        wordLyrics: String?,
+        artwork: Artwork?,
+    ): Boolean {
+        val temp = File(context.cacheDir, "tagging-${track.videoId.hashCode()}-${System.nanoTime()}.m4a")
+        return runCatching {
+            val rewritten = temp.outputStream().buffered().use { sink ->
+                val source = openInput(context, uri)?.buffered(COPY_BUFFER) ?: error("could not open $uri")
+                source.use { rewriteMp4(it, sink, track, lyrics, wordLyrics, artwork) }
+            }
+            if (rewritten) replaceWith(context, uri, temp) else temp.delete()
+            rewritten
+        }.onFailure {
+            Log.w(TAG, "streaming m4a tag failed for ${track.videoId}: ${it.message}")
+            temp.delete()
+        }.getOrDefault(false)
+    }
+
+    /** Walks the top-level boxes of [source] into [sink]; false when the file is not one this can stream. */
+    private fun rewriteMp4(
+        source: InputStream,
+        sink: OutputStream,
+        track: Song,
+        lyrics: String?,
+        wordLyrics: String?,
+        artwork: Artwork?,
+    ): Boolean {
+        val header = ByteArray(16)
+        var position = 0L
+        var tagged = false
+        while (true) {
+            val got = source.readUpTo(header, 0, 8)
+            if (got == 0) break
+            if (got < 8) {
+                // Too short to be a box: kept as it was, like the in-memory path does.
+                sink.write(header, 0, got)
+                break
+            }
+            val type = String(header, 4, 4, Charsets.ISO_8859_1)
+            if (type == "moof" || type == "sidx") return false
+            var size = Mp4Boxes.readU32(header, 0)
+            var headerLen = 8
+            if (size == 1L) {
+                if (source.readUpTo(header, 8, 8) < 8) return false
+                size = Mp4Boxes.readU64(header, 8)
+                headerLen = 16
+            } else if (size == 0L) {
+                // Runs to the end of the file, so nothing follows it.
+                if (type == "moov") return false
+                sink.write(header, 0, 8)
+                source.copyTo(sink, COPY_BUFFER)
+                break
+            }
+            if (size < headerLen) return false
+            if (type == "moov" && !tagged) {
+                if (size > MP4_MOOV_LIMIT) return false
+                val moov = ByteArray(size.toInt())
+                header.copyInto(moov, 0, 0, headerLen)
+                val body = moov.size - headerLen
+                if (source.readUpTo(moov, headerLen, body) < body) return false
+                val rewritten = Mp4Tagger.tagMoov(
+                    moov,
+                    position + size,
+                    track.title,
+                    track.artist,
+                    track.albumName,
+                    lyrics,
+                    artwork?.bytes,
+                    coverIsPng = false,
+                    wordLyrics = wordLyrics,
+                ) ?: return false
+                sink.write(rewritten)
+                tagged = true
+            } else {
+                sink.write(header, 0, headerLen)
+                if (!source.copyExactly(sink, size - headerLen)) return false
+            }
+            position += size
+        }
+        return tagged
+    }
+
+    /** Reads until [count] bytes are in [buffer] at [offset] or the stream ends; returns how many arrived. */
+    private fun InputStream.readUpTo(buffer: ByteArray, offset: Int, count: Int): Int {
+        var done = 0
+        while (done < count) {
+            val read = read(buffer, offset + done, count - done)
+            if (read < 0) break
+            done += read
+        }
+        return done
+    }
+
+    /** Copies exactly [count] bytes to [sink]; false when the stream ends first. */
+    private fun InputStream.copyExactly(sink: OutputStream, count: Long): Boolean {
+        val buffer = ByteArray(COPY_BUFFER)
+        var left = count
+        while (left > 0) {
+            val read = read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+            if (read < 0) return false
+            sink.write(buffer, 0, read)
+            left -= read
+        }
+        return true
     }
 
     /** Move [temp] over whatever [uri] names, leaving nothing behind either way. */

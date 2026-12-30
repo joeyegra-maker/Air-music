@@ -12,7 +12,7 @@ import coil3.transform.Transformation
  */
 object AlbumLogoPaperTransformation : Transformation() {
 
-    override val cacheKey = "album-logo-paper-v1"
+    override val cacheKey = "album-logo-paper-v3"
 
     /** Lowest channel at or above this is paper (fully transparent). */
     private const val PAPER_MIN = 250

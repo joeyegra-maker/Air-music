@@ -52,16 +52,34 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.music.zenith.ui.components.MENU_FROST_ALPHA
 import com.music.zenith.ui.components.MenuFrostDark
+import com.music.zenith.ui.components.PLAYER_GLASS_ALPHA
+import com.music.zenith.ui.components.PLAYER_GLASS_SATURATION
+import com.music.zenith.ui.components.PlayerGlassTint
+import com.music.zenith.ui.components.playerGlassAlpha
+import com.music.zenith.ui.components.playerGlassTint
 import com.music.zenith.ui.components.liveMenuFrost
-import com.music.zenith.ui.components.touchGlow
+import com.music.zenith.ui.components.popupShade
+import com.music.zenith.ui.components.POPUP_LIGHT_GLASS
+import com.music.zenith.ui.components.POPUP_LIGHT_GLASS_ALPHA
+import com.music.zenith.ui.components.isLightPopup
+import com.music.zenith.ui.components.playerPopupShade
+import com.music.zenith.ui.components.popupInk
+import com.music.zenith.ui.components.glassGlow
 import com.music.zenith.ui.utils.containSheetGestures
 import dev.chrisbanes.haze.HazeState
 
 private val POPUP_CORNER = 30.dp
 internal val POPUP_SHAPE = RoundedCornerShape(POPUP_CORNER)
 internal val POPUP_MAX_WIDTH = 420.dp
+
+/**
+ * Tint kaca popup player: warna yang sama dengan tint gelap nav bar Liquid Glass
+ * dengan alpha rendah, sehingga artwork di belakang tembus sebagai warna
+ * dan popup tidak lagi terlihat seperti slab hitam.
+ */
+private val POPUP_GLASS_TINT = PlayerGlassTint
+private const val POPUP_GLASS_ALPHA = PLAYER_GLASS_ALPHA
 
 /** The stand-in trigger the card grows out of: the finger's point, as a small square. */
 private val POPUP_ORIGIN_SIZE = 44.dp
@@ -111,6 +129,12 @@ internal fun PlayerPopup(
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
     val frost = LocalPlayerFrost.current
+    val light = isLightPopup()
+    val glassFill = if (light) {
+        POPUP_LIGHT_GLASS.copy(alpha = POPUP_LIGHT_GLASS_ALPHA)
+    } else {
+        playerGlassTint().copy(alpha = playerGlassAlpha())
+    }
     val density = LocalDensity.current
     val jellyScope = rememberCoroutineScope()
     val jelly = remember(jellyScope) { PopupJelly(jellyScope) }
@@ -233,15 +257,25 @@ internal fun PlayerPopup(
                     // The same frost the drawers use, so the popup and the ⋯ menu
                     // read as one material over the player.
                     when {
-                        reduceDynamicBlur -> Modifier.background(MenuFrostDark)
+                        reduceDynamicBlur -> Modifier.background(if (light) POPUP_LIGHT_GLASS else MenuFrostDark)
                         frost != null -> with(frost) {
-                            Modifier.frostPanel(POPUP_SHAPE, MenuFrostDark.copy(alpha = MENU_FROST_ALPHA))
+                            Modifier.frostPanel(
+                                POPUP_SHAPE,
+                                glassFill,
+                                PLAYER_GLASS_SATURATION,
+                            )
                         }
-                        else -> Modifier.liveMenuFrost(hazeState, MenuFrostDark)
+                        else -> Modifier.liveMenuFrost(hazeState, glassFill.copy(alpha = 1f), glassFill.alpha)
                     },
                 )
+                // Setengah kekuatan di tema terang supaya teks gelap tetap terbaca.
+                .then(if (light) Modifier.popupShade(0.5f) else Modifier.playerPopupShade())
                 .then(frost?.let { with(it) { Modifier.frostRim(POPUP_SHAPE) } } ?: Modifier)
-                .border(0.5.dp, Color.White.copy(alpha = 0.10f), POPUP_SHAPE)
+                .border(
+                    0.5.dp,
+                    (if (light) Color.Black else Color.White).copy(alpha = if (frost == null) 0.10f else 0f),
+                    POPUP_SHAPE,
+                )
                 .onSizeChanged { cardSize = it }
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
@@ -279,7 +313,7 @@ internal fun PlayerPopup(
                         }
                     }
                 }
-                .touchGlow()
+                .glassGlow(POPUP_SHAPE)
                 // Taps on the card are the card's, not the scrim's.
                 .clickable(
                     indication = null,
@@ -305,7 +339,7 @@ internal fun PlayerPopup(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = (-0.2).sp,
                         ),
-                        color = Color.White,
+                        color = popupInk(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 8.dp, bottom = titleGap),

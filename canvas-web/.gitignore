@@ -1,0 +1,75 @@
+** Kualitas satu file lokal: [tag] dipakai badge kualitas, [hiRes] untuk tingkat Hi-Res. */
+.cache/
+.env/
+.expo/
+.next/
+.patch_backups/
+.turbo/
+.venv/
+.vercel/
+:find/
+:replace/
+</HorizontalScrollView>/
+</LinearLayout>/
+<HorizontalScrollView/
+<LinearLayout/
+<TextView/
+<com.google.android.material.card.MaterialCardView/
+DSD quality for local music files/
+__pycache__/
+android/
+android:background="@drawable/bg_glass_border"/
+android:clickable="true"/
+android:contentDescription="Kembali" />/
+android:focusable="true"/
+android:fontFamily="@font/dm_serif_display_regular"/
+android:fontFamily="@font/satoshi"/
+android:gravity="center"/
+android:id="@+id/btnKembali"/
+android:id="@+id/filterArus"/
+android:id="@+id/filterKategori"/
+android:id="@+id/filterPeriode"/
+android:includeFontPadding="false" />/
+android:layout_height="wrap_content"/
+android:layout_marginBottom="10dp"/
+android:layout_marginHorizontal="16dp"/
+android:layout_marginTop="12dp"/
+android:layout_marginTop="8dp"/
+android:layout_weight="1"/
+android:layout_width="0dp"/
+android:layout_width="match_parent"/
+android:layout_width="wrap_content"/
+android:letterSpacing="0.12" />/
+android:minHeight="42dp"/
+android:orientation="horizontal" />/
+android:orientation="vertical"/
+android:overScrollMode="never">/
+android:padding="14dp">/
+android:paddingBottom="14dp">/
+android:paddingHorizontal="16dp"/
+android:paddingVertical="10dp"/
+android:scrollbars="none"/
+android:text="ARUS"/
+android:text="KATEGORI"/
+android:text="Kembali"/
+android:text="PERIODE"/
+android:text="Semua Aktivitas"/
+android:textColor="@color/ink"/
+android:textColor="@color/ink_5"/
+android:textSize="12sp"/
+android:textSize="28sp"/
+android:textSize="9sp"/
+android:textStyle="bold"/
+app:cardBackgroundColor="@color/surface_card"/
+app:cardCornerRadius="24dp"/
+app:cardElevation="2dp"/
+app:strokeColor="@color/divider"/
+app:strokeWidth="1dp">/
+auth_info/
+build/
+dist/
+env/
+ios/
+node_modules/
+private val AUDIO_PROJECTION = arrayOf(/
+venv/

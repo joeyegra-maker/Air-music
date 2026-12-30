@@ -53,6 +53,14 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
     /** Whether the integrators hold anything since they were last cleared. */
     private var filterStateDirty = false
 
+    /** Rust filter state; the Kotlin loop below is the fallback when it is missing. */
+    private var nativeHandle = 0L
+    private val nativeLock = Any()
+
+    /** Whether the Rust core shaped the last block it was given. */
+    @Volatile
+    private var nativeFiltering = false
+
     /**
      * How far ahead of the speaker this filter is running, in media
      * microseconds; written by the sink, 0 when it has nothing to say.
@@ -123,7 +131,7 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
     fun open() = setCutoffs(OPEN_HZ, OFF_HZ)
 
     val isFiltering: Boolean
-        get() = targetLowPassHz < OPEN_HZ || targetHighPassHz > OFF_HZ ||
+        get() = targetLowPassHz < OPEN_HZ || targetHighPassHz > OFF_HZ || nativeFiltering ||
             currentLowPassHz < OPEN_HZ - SETTLED_HZ || currentHighPassHz > OFF_HZ + SETTLED_HZ
 
     /**
@@ -183,6 +191,7 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
         echoFormatRate = sampleRate
         echoFormatChannels = channelCount
         echoSeenGeneration = echoGeneration - 1
+        configureNative()
     }
 
     /**
@@ -192,7 +201,7 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
     fun process(block: AudioBlock) {
         val frameCount = block.frameCount
         if (frameCount == 0 || channelCount < 1 || sampleRate <= 0) return
-        filter(block, frameCount)
+        if (!processNative(block, frameCount)) filter(block, frameCount)
         if (echoEngaged) echo(block, frameCount)
     }
 
@@ -250,6 +259,7 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
     }
 
     override fun onFlush() {
+        flushNative()
         lowState.fill(0f)
         highState.fill(0f)
         currentLowPassHz = targetLowPassHz
@@ -259,6 +269,7 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
     }
 
     override fun onReset() {
+        destroyNative()
         parkEcho()
         echoSeenGeneration = echoGeneration - 1
         targetLowPassHz = OPEN_HZ
@@ -413,6 +424,53 @@ class TransitionFilterProcessor : BaseAudioProcessor() {
     }
 
     // ---- Filter ------------------------------------------------------------
+
+    // ---- Native (Rust) path ------------------------------------------------
+
+    private fun configureNative() {
+        if (!NativeTransitionFilter.available) return
+        synchronized(nativeLock) {
+            if (nativeHandle == 0L) nativeHandle = NativeTransitionFilter.nativeCreate()
+            val handle = nativeHandle
+            if (handle == 0L) return
+            NativeTransitionFilter.nativeConfigure(
+                handle, sampleRate, channelCount, targetLowPassHz, targetHighPassHz,
+            )
+        }
+    }
+
+    private fun flushNative() {
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            if (handle == 0L) return
+            nativeFiltering = false
+            NativeTransitionFilter.nativeFlush(handle, targetLowPassHz, targetHighPassHz)
+        }
+    }
+
+    private fun destroyNative() {
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            if (handle == 0L) return
+            nativeHandle = 0L
+            nativeFiltering = false
+            NativeTransitionFilter.nativeDestroy(handle)
+        }
+    }
+
+    /** Runs the block through the Rust core; false means the Kotlin loop must handle it. */
+    private fun processNative(block: AudioBlock, frameCount: Int): Boolean {
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            if (handle == 0L) return false
+            val status = NativeTransitionFilter.nativeProcess(
+                handle, block.samples, frameCount, targetLowPassHz, targetHighPassHz,
+            )
+            if (status == NativeTransitionFilter.STATUS_FALLBACK) return false
+            nativeFiltering = status == NativeTransitionFilter.STATUS_SHAPED
+            return true
+        }
+    }
 
     private fun glide(current: Float, target: Float): Float {
         val from = ln(current.coerceAtLeast(MIN_HZ))

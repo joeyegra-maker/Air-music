@@ -218,7 +218,12 @@ internal fun rememberIosMenuTouch(reduceMotion: Boolean): IosMenuTouch {
 }
 
 /** Dipasang pada isi panel: menggambar indikator di belakang baris dan membaca sentuhan jari. */
-internal fun Modifier.iosMenuTouchHost(touch: IosMenuTouch, color: Color): Modifier = this
+internal fun Modifier.iosMenuTouchHost(
+    touch: IosMenuTouch,
+    color: Color,
+    /** false untuk panel yang daftarnya digulir atau di-reorder, supaya event lepasnya utuh. */
+    swallowDrag: Boolean = true,
+): Modifier = this
     .onGloballyPositioned { touch.attachHost(it) }
     .drawBehind {
         val a = touch.indicatorAlpha.value
@@ -253,7 +258,7 @@ internal fun Modifier.iosMenuTouchHost(touch: IosMenuTouch, color: Color): Modif
             }
             // Seretan untuk bermain jelly tidak pernah menekan baris tempat jari berhenti.
             val swallow = touch.finish()
-            if (swallow) released?.consume()
+            if (swallow && swallowDrag) released?.consume()
         }
     }
 

@@ -3,6 +3,7 @@ package com.music.zenith.ui.components
 import com.music.zenith.R
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.zenith.data.settings.AppSettings
+import com.music.zenith.data.settings.GlassBarMetrics
 import kotlinx.coroutines.launch
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
@@ -899,10 +901,14 @@ internal fun AlertScaffold(
      * and the scrim share one reverse animation.
      */
     motion: MacOSPopupState = rememberMacOSPopupState(onClosed = onDismiss),
+    dismissible: Boolean = true,
+    /** Lebar kartu; bawaannya selebar alert biasa. */
+    width: androidx.compose.ui.unit.Dp = ALERT_WIDTH,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(ALERT_CORNER)
-    androidx.activity.compose.BackHandler { motion.requestClose() }
+    androidx.activity.compose.BackHandler { if (dismissible) motion.requestClose() }
+    val jelly = rememberJellyMenuTouch()
 
     Box(
         modifier = Modifier
@@ -911,15 +917,17 @@ internal fun AlertScaffold(
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
-                onClick = motion::requestClose,
+                onClick = { if (dismissible) motion.requestClose() },
             ),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
-                .width(ALERT_WIDTH)
+                .width(width)
                 .macOSPopupMotion(motion)
                 .jellyPopIn(animateIn = false)
+                .iosMenuJelly(jelly, 0.5f, 0.5f)
+                .iosMenuTouchHost(jelly, androidx.compose.ui.graphics.Color.Transparent)
                 .clip(shape)
                 .alertSurface(hazeState, frosted, shape)
                 .clickable(
@@ -935,6 +943,15 @@ internal fun AlertScaffold(
     }
 }
 
+/** Tepi kartu alert: rim kaca saat Liquid Glass aktif, hairline navbar saat mati. */
+@Composable
+internal fun Modifier.alertRim(shape: RoundedCornerShape): Modifier =
+    if (LocalLiquidGlassEnabled.current && isGlassSupported()) {
+        liquidGlassRim(shape)
+    } else {
+        border(GLASS_EDGE_WIDTH, navEdgeColor(), shape)
+    }
+
 private const val ALERT_FROST_ALPHA_DARK = 0.80f
 private const val ALERT_FROST_ALPHA_LIGHT = 0.72f
 
@@ -948,12 +965,18 @@ private const val ALERT_FROST_ALPHA_LIGHT = 0.72f
 internal fun Modifier.alertGlass(shape: RoundedCornerShape): Modifier {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val colors = iosMenuColors()
+    // Backdrop app hanya direkam saat Liquid Glass aktif. Saat mati, jendela sendiri
+    // tidak punya apa pun untuk diblur, jadi kartu memakai slab pekat ala navbar.
+    val glassOn = LocalLiquidGlassEnabled.current && isGlassSupported()
     val backdrop = LocalMenuBackdrop.current ?: LocalAppBackdrop.current
-    return if (isGlassSupported() && !reduceDynamicBlur) {
-        menuBackdropFrost(
-            backdrop = backdrop,
+    return if (glassOn && !reduceDynamicBlur) {
+        // Resep kaca yang sama persis dengan nav bar.
+        liquidGlass(
             shape = shape,
-            fill = colors.fill.copy(alpha = if (colors.dark) ALERT_FROST_ALPHA_DARK else ALERT_FROST_ALPHA_LIGHT),
+            source = backdrop,
+            clarityOverride = popupGlassClarity(),
+            customOverride = popupGlassCustom(),
+            edgeDepth = GlassBarMetrics.layout.edgeDepth,
         )
     } else {
         background(colors.fill, shape)
@@ -977,15 +1000,20 @@ internal fun Modifier.alertSurface(
     val surface = when {
         reduceDynamicBlur -> background(colors.fill)
         !frosted || hazeState == null -> alertGlass(shape)
-        else -> optimizedHazeEffect(
-            state = hazeState,
-            style = menuFrost(
-                colors.fill,
-                alpha = if (colors.dark) ALERT_FROST_ALPHA_DARK else ALERT_FROST_ALPHA_LIGHT,
-            ),
-        )
+        else -> {
+            val tint = if (LocalLiquidGlassEnabled.current && isGlassSupported()) {
+                navGlassTint(colors.dark)
+            } else {
+                colors.fill.copy(alpha = if (colors.dark) ALERT_FROST_ALPHA_DARK else ALERT_FROST_ALPHA_LIGHT)
+            }
+            optimizedHazeEffect(state = hazeState, style = menuFrost(tint, alpha = tint.alpha))
+        }
     }
-    return surface.liquidGlassRim(shape).touchGlow()
+    // Alert di jendela sendiri sudah membawa rimnya; jangan tambah rim yang mengikuti slider.
+    val ownGlass = LocalLiquidGlassEnabled.current && isGlassSupported() &&
+        !reduceDynamicBlur && (!frosted || hazeState == null)
+    val shaded = surface.popupShade(if (colors.dark) 1f else 0.5f)
+    return if (ownGlass) shaded.touchGlow() else shaded.alertRim(shape).touchGlow()
 }
 
 /**
@@ -996,19 +1024,27 @@ internal fun Modifier.alertSurface(
 @Composable
 internal fun GlassAlertDialog(
     onDismiss: () -> Unit,
+    dismissible: Boolean = true,
+    /** Diisi pemanggil yang ingin menutup dialog dengan animasi keluar. */
+    motion: MacOSPopupState = rememberMacOSPopupState(onClosed = onDismiss),
+    width: androidx.compose.ui.unit.Dp = ALERT_WIDTH,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val motion = rememberMacOSPopupState(onClosed = onDismiss)
     Dialog(
-        onDismissRequest = motion::requestClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        onDismissRequest = { if (dismissible) motion.requestClose() },
+        properties = DialogProperties(
+            dismissOnBackPress = dismissible,
+            dismissOnClickOutside = dismissible,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         // The scaffold draws its own flat scrim; the platform's would double it.
         SideEffect { window?.setDimAmount(0f) }
         // Without this the keyboard sits over the actions of an alert with a field.
         Box(Modifier.imePadding()) {
-            AlertScaffold(hazeState = null, onDismiss = onDismiss, frosted = false, motion = motion, content = content)
+            AlertScaffold(hazeState = null, onDismiss = onDismiss, frosted = false, motion = motion, dismissible = dismissible, width = width, content = content)
         }
     }
 }

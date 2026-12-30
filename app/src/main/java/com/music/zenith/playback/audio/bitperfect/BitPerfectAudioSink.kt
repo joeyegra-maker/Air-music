@@ -285,6 +285,7 @@ internal class BitPerfectAudioSink(private val outputs: BitPerfectOutputs) : Aud
         }
         transport = opened
         current = input
+        converter?.close()
         converter = if (opened.sampleRate != input.sampleRate || opened.validBits < input.sourceBits) {
             DacFormatConverter(
                 encoding = input.encoding,
@@ -322,6 +323,7 @@ internal class BitPerfectAudioSink(private val outputs: BitPerfectOutputs) : Aud
         outputs.publishIdle()
         transport = null
         current = null
+        converter?.close()
         converter = null
         transportStarted = false
         output.clear().limit(0)

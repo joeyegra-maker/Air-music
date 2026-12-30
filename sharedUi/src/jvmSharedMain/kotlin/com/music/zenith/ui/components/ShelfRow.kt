@@ -1,6 +1,8 @@
 package com.music.zenith.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.snapping.SnapLayoutInfoProvider
+import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -184,6 +186,10 @@ fun ShelfRow(
     horizontalArrangement: Arrangement.Horizontal,
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
+    /** A swipe moves exactly one card, however hard it is flung. */
+    oneAtATime: Boolean = false,
+    /** With [oneAtATime]: where a snapped card sits from the row's edge, hiding the one before it. The first card keeps the content padding. */
+    snapInset: Dp? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val flow = remember(state) { ShelfScrollFlow() }
@@ -200,6 +206,36 @@ fun ShelfRow(
             if (!scrolling) flow.forward = false
         }
     }
+    val fling = if (oneAtATime) {
+        val insetPx = with(LocalDensity.current) { snapInset?.roundToPx() }
+        val base = remember(state, insetPx) {
+            SnapLayoutInfoProvider(
+                state,
+                if (insetPx == null) {
+                    SnapPosition.Start
+                } else {
+                    object : SnapPosition {
+                        override fun position(
+                            layoutSize: Int,
+                            itemSize: Int,
+                            beforeContentPadding: Int,
+                            afterContentPadding: Int,
+                            itemIndex: Int,
+                            itemCount: Int,
+                        ): Int = if (itemIndex == 0) 0 else insetPx - beforeContentPadding
+                    }
+                },
+            )
+        }
+        val single = remember(base) {
+            object : SnapLayoutInfoProvider by base {
+                override fun calculateApproachOffset(velocity: Float, decayOffset: Float): Float = 0f
+            }
+        }
+        rememberSnapFlingBehavior(single)
+    } else {
+        rememberSnapFlingBehavior(lazyListState = state)
+    }
     LocalShelfRowChrome.current.Wrap(state) {
         CompositionLocalProvider(LocalShelfScrollFlow provides flow) {
             LazyRow(
@@ -207,7 +243,7 @@ fun ShelfRow(
                 state = state,
                 contentPadding = contentPadding,
                 horizontalArrangement = horizontalArrangement,
-                flingBehavior = rememberSnapFlingBehavior(lazyListState = state),
+                flingBehavior = fling,
                 content = content,
             )
         }

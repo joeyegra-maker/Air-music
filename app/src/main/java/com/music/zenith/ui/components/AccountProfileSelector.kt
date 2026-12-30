@@ -99,6 +99,8 @@ fun AccountProfileSelector(
     /** Called the moment the exit starts, so what the card covered can come back with it. */
     onClosing: () -> Unit = {},
     modifier: Modifier = Modifier,
+    /** Snapshot halaman untuk kaca refraksi; null memakai haze. */
+    backdrop: com.music.zenith.ui.components.backdrop.Backdrop? = null,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val reduceMotion by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
@@ -121,25 +123,12 @@ fun AccountProfileSelector(
         }
     }
     val touch = rememberIosMenuTouch(reduceMotion)
-    val shape = RoundedCornerShape(22.dp)
+    val shape = IosMenuShape
     val surface = MaterialTheme.colorScheme.surface
     val scrim = MaterialTheme.colorScheme.scrim
     val dark = surface.luminance() < 0.5f
-    // The thin material lets too much of the page through behind the text. Dark
-    // mode gets a black wash over it; light mode a white one, which keeps the
-    // dark text readable over a busy cover instead of muddying it.
-    val material = HazeMaterials.thin(surface)
-    val style = remember(material, dark) {
-        HazeStyle(
-            backgroundColor = material.backgroundColor,
-            tints = material.tints + HazeTint(
-                if (dark) Color.Black.copy(alpha = 0.38f) else Color.White.copy(alpha = 0.40f),
-            ),
-            blurRadius = material.blurRadius,
-            noiseFactor = material.noiseFactor,
-            fallbackTint = material.fallbackTint,
-        )
-    }
+    // Same material as the song menu: gray frost with the glass rim, text follows the theme.
+    val menuScheme = MaterialTheme.colorScheme
 
     // pop: the card's scale, which may overshoot — that is the bounce.
     // fade: its alpha and the scrim's. reveal: the avatars' own, a beat behind.
@@ -198,9 +187,16 @@ fun AccountProfileSelector(
     // plays the exit instead of cutting the card.
     BackHandler(enabled = !closing) { close(onDismiss) }
 
+    MaterialTheme(colorScheme = menuScheme) {
     Column(
         modifier = modifier.fillMaxSize()
-            .drawBehind { drawRect(scrim.copy(alpha = 0.40f * fade.value.coerceIn(0f, 1f))) }
+            .drawBehind {
+                drawRect(
+                    Color.Black.copy(
+                        alpha = (if (dark) 0.30f else 0.14f) * fade.value.coerceIn(0f, 1f),
+                    ),
+                )
+            }
             .clickable(onClick = { close(onDismiss) }),
         horizontalAlignment = Alignment.End,
     ) {
@@ -238,23 +234,12 @@ fun AccountProfileSelector(
                     if (!reduceMotion) applyIosMenuJelly(touch, s, ox, oy)
                 }
                 .clip(shape)
-                .then(
-                    if (reduceDynamicBlur) {
-                        Modifier.background(MaterialTheme.colorScheme.surface)
-                    } else {
-                        Modifier.optimizedHazeEffect(
-                            state = hazeState,
-                            style = style,
-                        )
-                    },
-                )
-                // The same hairline the mini player and the nav bar wear.
-                .border(
-                    0.5.dp,
-                    // White on dark like the bars; a light surface has nothing
-                    // for a white hairline to show against.
-                    if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f),
-                    shape,
+                .iosMenuPanel(
+                    translucent = true,
+                    backdrop = backdrop,
+                    hazeState = hazeState,
+                    neutralTint = true,
+                    darkNeutral = dark,
                 )
                 .clickable(onClick = {}),
         ) {
@@ -323,6 +308,7 @@ fun AccountProfileSelector(
             }
             }
         }
+    }
     }
 }
 

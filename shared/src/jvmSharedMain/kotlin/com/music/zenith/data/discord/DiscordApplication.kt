@@ -14,5 +14,5 @@ package com.music.zenith.data.discord
  * application's name to the activity's.
  */
 object DiscordApplication {
-    const val ID = "1543679166967193620"
+    const val ID = "1585163128398680066"
 }

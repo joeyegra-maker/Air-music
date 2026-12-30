@@ -38,7 +38,7 @@ open class KizzyRPC(
     private val userAgent: String = "Discord-Android/314013;RNA",
     private val superPropertiesBase64: String? = null,
 ) {
-    private val discordWebSocket = DiscordWebSocket(token, os, browser, device)
+    private val discordWebSocket = DiscordWebSocket(token, os, browser, device, userAgent)
     private val discordApiClient = HttpClient()
 
     fun closeRPC() {

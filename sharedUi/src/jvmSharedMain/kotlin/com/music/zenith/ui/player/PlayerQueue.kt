@@ -83,7 +83,6 @@ import com.music.zenith.ui.haptics.Haptic
 import com.music.zenith.ui.haptics.rememberHaptics
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
@@ -96,7 +95,6 @@ import androidx.compose.ui.semantics.semantics
 import com.music.zenith.data.model.QueueTier
 import com.music.zenith.data.model.Song
 import com.music.zenith.playback.autoplaySectionStart
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -140,15 +138,25 @@ internal fun keepScrollInList(listState: LazyListState) = object : NestedScrollC
  */
 private val QUEUE_ROW_MOTION = tween<IntOffset>(durationMillis = 200, easing = FastOutSlowInEasing)
 
+/** Tinggi fade atas lirik; diperpanjang oleh panel lirik landscape. */
+internal val LocalLyricsTopFade = androidx.compose.runtime.compositionLocalOf { 28.dp }
+
 /** Softens the list where it meets the header and the scrubber. */
-internal fun Modifier.fadingEdges(bottomFade: androidx.compose.ui.unit.Dp = 28.dp): Modifier = this
+internal fun Modifier.fadingEdges(
+    bottomFade: androidx.compose.ui.unit.Dp = 28.dp,
+    topFade: androidx.compose.ui.unit.Dp = 28.dp,
+    /** Porsi teratas [topFade] yang benar-benar kosong. */
+    topClear: Float = 0f,
+): Modifier = this
     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
     .drawWithContent {
         drawContent()
-        val fade = 28.dp.toPx()
+        val fade = topFade.toPx()
         drawRect(
             brush = Brush.verticalGradient(
-                colors = listOf(Color.Transparent, Color.Black),
+                0f to Color.Transparent,
+                topClear to Color.Transparent,
+                1f to Color.Black,
                 startY = 0f,
                 endY = fade,
             ),
@@ -383,6 +391,7 @@ internal fun InlineQueue(
                             isCurrent = false,
                             onClick = { onJumpTo(track.timelineIndex) },
                             onRemove = { onRemove(track.timelineIndex) },
+                            onLongPress = { onLongPress(track.song, track.timelineIndex) },
                             locked = controlsLocked,
                             modifier = queueMotion(),
                         )
@@ -680,11 +689,12 @@ private fun QueueModeButton(
     val haptics = rememberHaptics()
     val lastTap = remember { LongArray(1) }
     var bounds by remember { mutableStateOf<Rect?>(null) }
+    val playerTint = LocalPlayerTint.current
     val container by animateColorAsState(
-        targetValue = if (highlighted) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.14f),
+        targetValue = if (highlighted) playerTint.copy(alpha = 0.88f) else playerTint.copy(alpha = 0.14f),
         label = "queueModeFill",
     )
-    val tint = if (highlighted) Color.Black.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.9f)
+    val tint = if (highlighted) Color.Black.copy(alpha = 0.82f) else playerTint.copy(alpha = 0.9f)
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -1069,7 +1079,7 @@ private fun InlineQueueRowBody(
     onDragEnd: () -> Unit = {},
 ) {
     // The menu hangs off the row that was held, the way the ⋯ one hangs off its button.
-    val anchorModifier = if (onLongPress != null) Modifier.menuAnchor() else Modifier
+    val anchorModifier = if (onLongPress != null) Modifier.menuAnchor(hideWhileOpen = false) else Modifier
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1102,6 +1112,7 @@ private fun InlineQueueRowBody(
                 song = song,
                 style = MaterialTheme.typography.titleMedium,
                 color = if (isCurrent) Color.White else Color.White.copy(alpha = 0.92f),
+                badgeFirst = true,
             )
             Text(
                 text = song.artist,

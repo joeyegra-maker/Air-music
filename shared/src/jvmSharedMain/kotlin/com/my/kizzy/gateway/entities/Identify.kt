@@ -28,6 +28,7 @@ data class Identify(
             os: String = "Android",
             browser: String = "Discord Android",
             device: String = "Generic Android Device",
+            userAgent: String = "Discord-Android/314013;RNA",
         ) = Identify(
             capabilities = 16381,
             compress = false,
@@ -36,6 +37,7 @@ data class Identify(
                 os = os,
                 browser = browser,
                 device = device,
+                browserUserAgent = userAgent,
             ),
             presence = Presence(
                 status = "online",
@@ -74,4 +76,6 @@ data class Properties(
     val device: String,
     @SerialName("os")
     val os: String,
+    @SerialName("browser_user_agent")
+    val browserUserAgent: String,
 )

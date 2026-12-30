@@ -81,6 +81,7 @@ open class DiscordWebSocket(
     private val os: String = "Android",
     private val browser: String = "Discord Android",
     private val device: String = "Generic Android Device",
+    private val userAgent: String = "Discord-Android/314013;RNA",
 ) : CoroutineScope {
     private val logger = Logger.getLogger(DiscordWebSocket::class.java.name)
     private val gatewayUrl = "wss://gateway.discord.gg/?v=9&encoding=json"
@@ -211,7 +212,7 @@ open class DiscordWebSocket(
             try {
                 logger.info("Connecting to Discord Gateway at $url")
                 val session = client.webSocketSession(url) {
-                    header("User-Agent", "Discord-Android/314013;RNA")
+                    header("User-Agent", userAgent)
                     header("Accept-Language", "en-US")
                     header("Cache-Control", "no-cache")
                     header("Pragma", "no-cache")
@@ -411,6 +412,7 @@ open class DiscordWebSocket(
                 os = os,
                 browser = browser,
                 device = device,
+                userAgent = userAgent,
             ),
         )
     }

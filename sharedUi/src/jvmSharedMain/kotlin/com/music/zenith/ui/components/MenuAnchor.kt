@@ -2,8 +2,20 @@ package com.music.zenith.ui.components
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
@@ -30,6 +42,20 @@ object MenuAnchor {
     private var bounds: Rect? = null
     private var recordedAt = 0L
 
+    /** Where the menu now open hangs from; the trigger there steps aside. See [menuAnchor]. */
+    var openAnchor: Rect? by mutableStateOf(null)
+        private set
+
+    /** A menu opened off [anchor]: its trigger hides until [showTriggerAt]. */
+    fun hideTriggerAt(anchor: Rect?) {
+        openAnchor = anchor
+    }
+
+    /** The menu off [anchor] is closing: its trigger pops back in. */
+    fun showTriggerAt(anchor: Rect?) {
+        if (openAnchor == anchor) openAnchor = null
+    }
+
     internal fun record(bounds: Rect) {
         this.bounds = bounds
         recordedAt = System.nanoTime()
@@ -51,8 +77,16 @@ object MenuAnchor {
  * button's own click.
  */
 @Composable
-fun Modifier.menuAnchor(): Modifier {
+fun Modifier.menuAnchor(hideWhileOpen: Boolean = true): Modifier {
     val anchor = remember { AnchorCoordinates() }
+    // Dihitung ulang hanya saat menu dibuka atau ditutup, bukan di tiap frame scroll.
+    val hidden by remember(hideWhileOpen) {
+        derivedStateOf {
+            val open = MenuAnchor.openAnchor
+            hideWhileOpen && open != null &&
+                anchor.coordinates?.takeIf { it.isAttached }?.boundsInWindow()?.contains(open.center) == true
+        }
+    }
     return this
         .onPlaced { anchor.coordinates = it }
         .pointerInput(Unit) {
@@ -61,6 +95,38 @@ fun Modifier.menuAnchor(): Modifier {
                 anchor.coordinates?.takeIf { it.isAttached }?.let { MenuAnchor.record(it.boundsInWindow()) }
             }
         }
+        .menuTriggerPop(hidden)
+}
+
+/**
+ * Tombol pemicu menu: hilang seketika saat menu terbuka, lalu muncul lagi dengan
+ * pegas memantul setelah menu melipat kembali. Sama dengan tombol akun di top bar.
+ */
+@Composable
+fun Modifier.menuTriggerPop(hidden: Boolean): Modifier {
+    val visibility = animateFloatAsState(
+        targetValue = if (hidden) 0f else 1f,
+        animationSpec = tween(
+            durationMillis = if (hidden) 70 else 160,
+            // Ditahan sampai menu selesai melipat ke tombol.
+            delayMillis = if (hidden) 0 else 230,
+        ),
+        label = "menuTriggerVisibility",
+    )
+    val popIn = remember { Animatable(1f) }
+    LaunchedEffect(hidden) {
+        if (hidden) {
+            popIn.snapTo(0.55f)
+        } else if (popIn.value != 1f) {
+            delay(220)
+            popIn.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessLow))
+        }
+    }
+    return this.graphicsLayer {
+        alpha = visibility.value
+        scaleX = popIn.value
+        scaleY = popIn.value
+    }
 }
 
 private class AnchorCoordinates {
